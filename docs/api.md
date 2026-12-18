@@ -2,7 +2,8 @@
 
 ## Client
 
-`Client(*, intents=None, cache_policy=None, rest=None)`
+`Client(*, intents=None, cache_policy=None, rest=None, proxy=None,
+trust_env=False, verify=True)`
 
 - `event(fn)` registers an `on_<name>` coroutine. Events: `ready`,
   `message`, `message_edit`, `message_delete`, `channel_create`,
@@ -35,7 +36,11 @@ a capacity of `0` disables storage for that kind.
 ## REST
 
 `RESTClient(token, *, transport=None, limiter=None,
-max_rate_limit_retries=3)`. Methods: `get_current_user`, `get_user`,
+max_rate_limit_retries=3, proxy=None, trust_env=False, verify=True)`.
+Environment proxy settings are ignored unless `trust_env` is set;
+`proxy` sets an explicit proxy and `verify` sets TLS verification
+(`True`, a CA bundle path, or an `ssl.SSLContext`). Methods:
+`get_current_user`, `get_user`,
 `list_current_user_guilds(before=None, after=None, limit=200,
 shard=None, with_counts=False)`, `get_current_application`,
 `get_gateway_bot`, `get_guild`,

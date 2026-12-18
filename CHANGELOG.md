@@ -4,6 +4,9 @@
 
 - REST: `list_current_user_guilds` with cursor pagination, shard,
   and approximate member and presence counts.
+- REST: environment proxy settings are opt-in (`trust_env=False` by
+  default, explicit `proxy` on `RESTClient` and `Client`), so client
+  construction does not fail on proxy variables httpx cannot parse.
 
 ## 0.2.0
 

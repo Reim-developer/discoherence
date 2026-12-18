@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 from collections.abc import Sequence
 from typing import Any
 
@@ -21,7 +22,12 @@ API_BASE = "https://discord.com/api/v10"
 
 
 class RESTClient:
-    """Typed REST surface. Transport is injectable for offline tests."""
+    """Typed REST surface. Transport is injectable for offline tests.
+
+    Environment proxy settings are ignored unless ``trust_env`` is set;
+    pass ``proxy`` for an explicit proxy. Construction therefore does
+    not depend on proxy variables in the process environment.
+    """
 
     def __init__(
         self,
@@ -30,12 +36,18 @@ class RESTClient:
         transport: httpx.AsyncBaseTransport | None = None,
         limiter: RateLimiter | None = None,
         max_rate_limit_retries: int = 3,
+        proxy: str | httpx.Proxy | httpx.URL | None = None,
+        trust_env: bool = False,
+        verify: bool | str | ssl.SSLContext = True,
     ) -> None:
         self._limiter = limiter or RateLimiter()
         self._max_retries = max_rate_limit_retries
         self._http = httpx.AsyncClient(
             base_url=API_BASE,
             transport=transport,
+            proxy=proxy,
+            trust_env=trust_env,
+            verify=verify,
             headers={
                 "Authorization": f"Bot {token}",
                 "User-Agent": (

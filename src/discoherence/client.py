@@ -6,8 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ssl
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import httpx
 
 from discoherence.app_commands import SlashCommand, slash_command
 from discoherence.cache import Cache, CachePolicy
@@ -40,9 +44,15 @@ class Client:
         intents: Intents | None = None,
         cache_policy: CachePolicy | None = None,
         rest: RESTClient | None = None,
+        proxy: str | httpx.Proxy | httpx.URL | None = None,
+        trust_env: bool = False,
+        verify: bool | str | ssl.SSLContext = True,
     ) -> None:
         self.intents = intents if intents is not None else Intents.default()
         self.cache = Cache(cache_policy)
+        self._proxy = proxy
+        self._trust_env = trust_env
+        self._verify = verify
         self._rest_override = rest
         self.rest: RESTClient | None = rest
         self.user: User | None = None
@@ -133,7 +143,9 @@ class Client:
     # -- lifecycle ------------------------------------------------------------
     async def start(self, token: str) -> None:
         if self.rest is None:
-            self.rest = RESTClient(token)
+            self.rest = RESTClient(
+                token, proxy=self._proxy, trust_env=self._trust_env, verify=self._verify
+            )
         gateway_info = await self.rest.get_gateway_bot()
         self._gateway = GatewayClient(
             token=token, intents=self.intents, on_dispatch=self.handle_dispatch
@@ -175,9 +187,7 @@ class Client:
         payload = [command.to_json() for command in self._commands.values()]
         if guild_id is None:
             return await self.rest.bulk_overwrite_global_commands(self.application_id, payload)
-        return await self.rest.bulk_overwrite_guild_commands(
-            self.application_id, guild_id, payload
-        )
+        return await self.rest.bulk_overwrite_guild_commands(self.application_id, guild_id, payload)
 
     # -- dispatch -------------------------------------------------------------
     async def _emit(self, name: str, *args: Any) -> None:
@@ -267,9 +277,7 @@ class Client:
     async def _dispatch_command(self, interaction: Interaction) -> None:
         command = None
         if interaction.command_name is not None and interaction.subcommand is not None:
-            command = self._commands.get(
-                f"{interaction.command_name} {interaction.subcommand}"
-            )
+            command = self._commands.get(f"{interaction.command_name} {interaction.subcommand}")
         if command is None and interaction.command_name is not None:
             command = self._commands.get(interaction.command_name)
         if command is None:

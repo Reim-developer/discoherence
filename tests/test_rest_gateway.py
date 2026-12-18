@@ -39,6 +39,20 @@ async def test_rest_send_message_and_headers() -> None:
     await rest.close()
 
 
+async def test_rest_construction_ignores_bracketed_ipv6_no_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # httpx raises InvalidURL for bracketed IPv6 NO_PROXY entries when it
+    # trusts the environment. Environment proxy settings are opt-in, so
+    # construction must not depend on them.
+    monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
+    monkeypatch.setenv("no_proxy", "localhost,[::1]")
+    rest = RESTClient("token")
+    await rest.close()
+    proxied = RESTClient("token", proxy="http://127.0.0.1:8080", verify=True)
+    await proxied.close()
+
+
 async def test_rest_list_current_user_guilds() -> None:
     seen: dict[str, object] = {}
 
