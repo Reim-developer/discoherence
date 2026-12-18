@@ -22,8 +22,17 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx_copybutton",
     "sphinx_design",
+    "myst_parser",
 ]
 intersphinx_mapping = {"python": ("https://docs.python.org/3", None)}
+
+# Prose pages may be Markdown (MyST) or reStructuredText; the API
+# reference stays one .rst file per class. Markdown pages use the
+# same directives and roles, including sphinx-design cards and
+# Octicons, so explanations carry icons in either format.
+source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
+myst_enable_extensions = ["colon_fence", "deflist", "tasklist"]
+myst_heading_anchors = 3
 
 # The annotated signature is the contract: keep every type in the
 # signature itself, where the Python domain syntax-highlights it,

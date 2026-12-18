@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Documentation: prose pages may be Markdown (MyST) beside the
+  reStructuredText API reference, with Octicons marking each
+  explanation; the design explanation is a Markdown page
+  (`docs/design.md`), the landing cards carry icons, and the
+  README gains CI, docs, Python, and license badges plus an icon
+  per design concern.
+
 - Documentation: annotated signatures are shown and
   syntax-highlighted in place instead of being moved into a
   parameter list with invented-looking defaults; the site gains a

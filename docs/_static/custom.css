@@ -138,3 +138,17 @@ article h2 {
 .sidebar-brand {
   text-align: center;
 }
+
+/* --- Icons in explanations (sphinx-design Octicons) ------------------ */
+
+.sd-octicon {
+  vertical-align: -0.14em;
+}
+
+.sd-card-title .sd-octicon {
+  margin-right: 0.15em;
+}
+
+article p > .sd-octicon:first-child {
+  margin-right: 0.2em;
+}

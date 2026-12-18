@@ -51,28 +51,28 @@ Design
 .. grid:: 1 2 2 3
    :gutter: 3
 
-   .. grid-item-card:: Explicit contract
+   .. grid-item-card:: :octicon:`shield-check;1.1em;sd-text-primary` Explicit contract
       :link: api/Client
       :link-type: doc
 
       Required intents and command descriptions; exact prefixes;
       no implicit stripping, answering, or defaults invented for you.
 
-   .. grid-item-card:: Bounded cache
+   .. grid-item-card:: :octicon:`database;1.1em;sd-text-primary` Bounded cache
       :link: api/CachePolicy
       :link-type: doc
 
       LRU per entity kind, configured by ``CachePolicy``. Memory is
       a limit, not a surprise.
 
-   .. grid-item-card:: Full API coverage
+   .. grid-item-card:: :octicon:`globe;1.1em;sd-text-primary` Full API coverage
       :link: api/RESTClient
       :link-type: doc
 
       All 250 official v10 operations in the route registry and
       all 82 gateway receive events.
 
-   .. grid-item-card:: Typed commands
+   .. grid-item-card:: :octicon:`terminal;1.1em;sd-text-primary` Typed commands
       :link: api/SlashCommand
       :link-type: doc
 
@@ -80,7 +80,7 @@ Design
       declared from their typed signatures; the signature is the
       schema.
 
-   .. grid-item-card:: Components and modals
+   .. grid-item-card:: :octicon:`apps;1.1em;sd-text-primary` Components and modals
       :link: api/Button
       :link-type: doc
 
@@ -88,7 +88,7 @@ Design
       modal fields, validated against Discord limits at
       construction.
 
-   .. grid-item-card:: Voice and DAVE
+   .. grid-item-card:: :octicon:`broadcast;1.1em;sd-text-primary` Voice and DAVE
       :link: api/VoiceClient
       :link-type: doc
 
@@ -99,6 +99,7 @@ Design
    :maxdepth: 2
    :caption: Documentation
 
+   design
    examples
    api/index
 
