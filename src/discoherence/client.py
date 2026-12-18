@@ -5,18 +5,24 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import logging
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
-from discoherence.app_commands import SlashCommand
+from discoherence.app_commands import SlashCommand, slash_command
 from discoherence.cache import Cache, CachePolicy
+from discoherence.components import ActionRow
 from discoherence.flags import Intents
 from discoherence.gateway import GatewayClient
-from discoherence.models import Channel, Guild, Json, Message, User
+from discoherence.interactions import Interaction, InteractionType
+from discoherence.models import Application, Channel, Embed, Guild, Json, Message, User
 from discoherence.rest import RESTClient
 from discoherence.snowflake import Snowflake
 
 type EventHandler = Callable[..., Awaitable[None]]
+type InteractionHandler = Callable[[Interaction], Awaitable[None]]
+
+logger = logging.getLogger("discoherence.client")
 
 
 class Client:
@@ -40,8 +46,13 @@ class Client:
         self._rest_override = rest
         self.rest: RESTClient | None = rest
         self.user: User | None = None
+        self.application_id: Snowflake | None = None
         self._handlers: dict[str, list[EventHandler]] = {}
         self._commands: dict[str, SlashCommand] = {}
+        self._component_handlers: dict[str, InteractionHandler] = {}
+        self._component_prefixes: list[tuple[str, InteractionHandler]] = []
+        self._modal_handlers: dict[str, InteractionHandler] = {}
+        self._modal_prefixes: list[tuple[str, InteractionHandler]] = []
         self._gateway: GatewayClient | None = None
         self._ready = asyncio.Event()
 
@@ -56,6 +67,61 @@ class Client:
 
     def add_command(self, command: SlashCommand) -> None:
         self._commands[command.name] = command
+
+    def command(
+        self, *, name: str | None = None, description: str = "No description."
+    ) -> Callable[[Callable[..., Awaitable[None]]], SlashCommand]:
+        """Register a slash command from its typed signature.
+
+        The decorated function becomes a ``SlashCommand``; dispatch
+        calls it with the ``Interaction`` and one keyword argument per
+        declared option present in the payload, so signature defaults
+        apply to omitted options.
+        """
+
+        def decorator(fn: Callable[..., Awaitable[None]]) -> SlashCommand:
+            command = slash_command(name=name, description=description)(fn)
+            self.add_command(command)
+            return command
+
+        return decorator
+
+    def component(
+        self, custom_id: str, *, prefix: bool = False
+    ) -> Callable[[InteractionHandler], InteractionHandler]:
+        """Register a message-component handler by ``custom_id``.
+
+        Exact match wins; with ``prefix=True`` the handler matches any
+        ``custom_id`` starting with the given string, longest prefix
+        first, which suits ids carrying a payload suffix.
+        """
+
+        def decorator(fn: InteractionHandler) -> InteractionHandler:
+            if prefix:
+                self._component_prefixes.append((custom_id, fn))
+            else:
+                self._component_handlers[custom_id] = fn
+            return fn
+
+        return decorator
+
+    def modal(
+        self, custom_id: str, *, prefix: bool = False
+    ) -> Callable[[InteractionHandler], InteractionHandler]:
+        """Register a modal-submit handler by ``custom_id``.
+
+        Matching follows the same exact-then-prefix rule as
+        ``component``.
+        """
+
+        def decorator(fn: InteractionHandler) -> InteractionHandler:
+            if prefix:
+                self._modal_prefixes.append((custom_id, fn))
+            else:
+                self._modal_handlers[custom_id] = fn
+            return fn
+
+        return decorator
 
     @property
     def commands(self) -> tuple[SlashCommand, ...]:
@@ -84,6 +150,35 @@ class Client:
         if self.rest is not None and self._rest_override is None:
             await self.rest.close()
 
+    # -- application commands ---------------------------------------------------
+    async def fetch_application(self) -> Application:
+        """Fetch the application over REST and record its id."""
+        if self.rest is None:
+            raise RuntimeError("client is not started")
+        application = await self.rest.get_current_application()
+        self.application_id = application.id
+        return application
+
+    async def sync_commands(self, guild_id: Snowflake | None = None) -> list[Json]:
+        """Bulk-overwrite registered commands, globally or in one guild.
+
+        Requires ``application_id``, captured from READY or
+        ``fetch_application``; raises ``RuntimeError`` while unknown
+        rather than guessing an id.
+        """
+        if self.rest is None:
+            raise RuntimeError("client is not started")
+        if self.application_id is None:
+            raise RuntimeError(
+                "application_id is unknown; wait for READY or call fetch_application() first"
+            )
+        payload = [command.to_json() for command in self._commands.values()]
+        if guild_id is None:
+            return await self.rest.bulk_overwrite_global_commands(self.application_id, payload)
+        return await self.rest.bulk_overwrite_guild_commands(
+            self.application_id, guild_id, payload
+        )
+
     # -- dispatch -------------------------------------------------------------
     async def _emit(self, name: str, *args: Any) -> None:
         for handler in self._handlers.get(name, []):
@@ -99,10 +194,100 @@ class Client:
         for handler in handlers:
             await handler(event, exc)
 
+    async def _report_error(self, event: str, exc: Exception) -> None:
+        """Route to ``on_error`` when present; never kill the gateway."""
+        if self._handlers.get("error"):
+            await self._emit_error(event, exc)
+        else:
+            logger.error("unhandled error in %s handler", event, exc_info=exc)
+
+    @staticmethod
+    def _lookup_handler(
+        exact: dict[str, InteractionHandler],
+        prefixes: list[tuple[str, InteractionHandler]],
+        custom_id: str | None,
+    ) -> InteractionHandler | None:
+        if custom_id is None:
+            return None
+        handler = exact.get(custom_id)
+        if handler is not None:
+            return handler
+        matches = [(len(p), h) for p, h in prefixes if custom_id.startswith(p)]
+        if not matches:
+            return None
+        return max(matches, key=lambda match: match[0])[1]
+
+    async def _dispatch_interaction(self, data: Json) -> None:
+        """Route one INTERACTION_CREATE payload.
+
+        Ping is answered with pong. Application commands invoke the
+        registered callback; components and modal submits invoke their
+        registered handler. An unknown command, component, or modal
+        receives an ephemeral "unknown" response so the user is never
+        left with a hanging interaction. Autocomplete interactions are
+        delivered raw to ``on_interaction`` only. Handler errors route
+        to ``on_error`` and never kill the gateway.
+        """
+        try:
+            await self._emit("interaction", data)
+        except Exception as exc:
+            await self._report_error("interaction", exc)
+        try:
+            interaction = Interaction.from_json(data, rest=self.rest)
+            if self.application_id is None:
+                self.application_id = interaction.application_id
+            match interaction.type:
+                case InteractionType.PING:
+                    await interaction.pong()
+                case InteractionType.APPLICATION_COMMAND:
+                    await self._dispatch_command(interaction)
+                case InteractionType.MESSAGE_COMPONENT:
+                    handler = self._lookup_handler(
+                        self._component_handlers,
+                        self._component_prefixes,
+                        interaction.custom_id,
+                    )
+                    if handler is None:
+                        await interaction.respond("Unknown component.", ephemeral=True)
+                    else:
+                        await handler(interaction)
+                case InteractionType.MODAL_SUBMIT:
+                    handler = self._lookup_handler(
+                        self._modal_handlers, self._modal_prefixes, interaction.custom_id
+                    )
+                    if handler is None:
+                        await interaction.respond("Unknown modal.", ephemeral=True)
+                    else:
+                        await handler(interaction)
+                case _:
+                    logger.debug("interaction type %s delivered raw only", interaction.type)
+        except Exception as exc:
+            await self._report_error("interaction", exc)
+
+    async def _dispatch_command(self, interaction: Interaction) -> None:
+        command = None
+        if interaction.command_name is not None and interaction.subcommand is not None:
+            command = self._commands.get(
+                f"{interaction.command_name} {interaction.subcommand}"
+            )
+        if command is None and interaction.command_name is not None:
+            command = self._commands.get(interaction.command_name)
+        if command is None:
+            await interaction.respond("Unknown command.", ephemeral=True)
+            return
+        kwargs: dict[str, Any] = dict(command.defaults)
+        for option in command.options:
+            if option.name in interaction.options:
+                kwargs[option.name] = interaction.options[option.name]
+        await command.callback(interaction, **kwargs)
+
     async def handle_dispatch(self, event: str, data: Json) -> None:
         match event:
             case "READY":
                 self.user = User.from_json(data["user"])
+                application: Any = data.get("application")
+                if isinstance(application, dict) and "id" in application:
+                    self.application_id = Snowflake.parse(application["id"])  # pyright: ignore[reportUnknownArgumentType]
                 for guild_raw in data.get("guilds", []):
                     guild = Guild.from_json(guild_raw)
                     self.cache.guilds.put(guild.id, guild)
@@ -149,7 +334,7 @@ class Client:
                     self.cache.guilds.discard(guild_id)
                     await self._emit("guild_remove", guild_id)
             case "INTERACTION_CREATE":
-                await self._emit("interaction", data)
+                await self._dispatch_interaction(data)
             case _:
                 await self._emit("raw_event", event, data)
 
@@ -163,7 +348,16 @@ class Client:
     def get_user(self, user_id: Snowflake) -> User | None:
         return self.cache.users.get_or_none(user_id)
 
-    async def send_message(self, channel_id: Snowflake, content: str) -> Message:
+    async def send_message(
+        self,
+        channel_id: Snowflake,
+        content: str,
+        *,
+        embeds: list[Embed] | None = None,
+        components: Sequence[ActionRow] | None = None,
+    ) -> Message:
         if self.rest is None:
             raise RuntimeError("client is not started")
-        return await self.rest.send_message(channel_id, content)
+        return await self.rest.send_message(
+            channel_id, content, embeds=embeds, components=components
+        )

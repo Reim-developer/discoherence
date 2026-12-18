@@ -64,6 +64,7 @@ class SlashCommand:
     description: str
     callback: Callable[..., Awaitable[None]]
     options: tuple[Option, ...]
+    defaults: tuple[tuple[str, Any], ...] = ()
 
     def to_json(self) -> Json:
         return {
@@ -102,11 +103,17 @@ def slash_command(
         if not params:
             raise TypeError("slash command must take an interaction parameter")
         options = tuple(_option_for(p, hints.get(p.name, str)) for p in params[1:])
+        defaults = tuple(
+            (p.name, p.default)
+            for p in params[1:]
+            if p.default is not inspect.Parameter.empty
+        )
         return SlashCommand(
             name=name or fn.__name__,
             description=description,
             callback=fn,
             options=options,
+            defaults=defaults,
         )
 
     return decorator
