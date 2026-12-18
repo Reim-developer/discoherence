@@ -3,13 +3,6 @@
 
 # Design
 
-This page is Markdown. Prose pages in this documentation may be
-written in Markdown (MyST) or reStructuredText; the API reference
-stays one reStructuredText file per class, because `autoclass`
-directives are its native form. Both formats share the same
-directives, cards, and Octicons, so an explanation looks the same
-whichever format its author chose.
-
 :::{admonition} The one rule
 :class: tip
 
@@ -118,18 +111,3 @@ offline against recorded shapes instead of a live token.
 Discord API v10, including channel obfuscation
 (`CHANNEL_OBFUSCATED`) detected by flag rather than by a missing
 channel list being read as a deletion.
-
-## Writing documentation
-
-- **Markdown** (`.md`, MyST) for prose and explanations, like this
-  page: headings, tables, code fences, and
-  `:::{directive}` blocks for cards and admonitions.
-- **reStructuredText** (`.rst`) for the API reference: one file per
-  class under `docs/api/`, generated from docstrings by
-  `autoclass`.
-- **Icons** are Octicons through the sphinx-design role, written
-  {octicon}`book;1em;sd-text-primary` like this in either format:
-  `` {octicon}`book;1em;sd-text-primary` `` in Markdown, or the
-  equivalent `:octicon:` role in reStructuredText. Use one icon per
-  explanation, next to the term it explains; an icon that repeats
-  the heading text adds nothing.
