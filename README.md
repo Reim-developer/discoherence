@@ -55,7 +55,10 @@ Python 3.12 or newer.
 
 ## Documentation
 
-The API reference is in [docs/api/index.rst](docs/api/index.rst), one reStructuredText file per class, built with Sphinx.
+Runnable examples are in [examples/](examples/) and included verbatim in
+[docs/examples.rst](docs/examples.rst). The API reference is in
+[docs/api/index.rst](docs/api/index.rst), one reStructuredText file per
+class, built with Sphinx.
 
 ## License
 
