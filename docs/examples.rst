@@ -49,6 +49,17 @@ context menu command.
    :language: python
    :linenos:
 
+HTTP interactions endpoint
+--------------------------
+
+Slash commands over signed HTTPS POSTs, with no gateway connection
+and no bot token needed for the initial response. Requires the
+``http`` extra and the application public key.
+
+.. literalinclude:: ../examples/http_interactions.py
+   :language: python
+   :linenos:
+
 Components without connecting
 -----------------------------
 

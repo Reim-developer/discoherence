@@ -47,7 +47,7 @@ client.run(os.environ["DISCORD_TOKEN"])
 | 🌿 Sharding | One shard by default; explicit count, ids, or opt-in `shard_count="recommended"`, max-concurrency identify buckets, guild routing |
 | 💬 Commands | Slash, context menu, autocomplete, and prefix commands, all declared from typed signatures |
 | 🌐 API coverage | All 250 official v10 operations in the route registry; all 82 gateway receive events |
-| ↩️ Interactions | One initial response, enforced locally; followups and original-response edits through the interaction webhook; unknown handlers are reported to `on_error`, never answered implicitly |
+| ↩️ Interactions | One initial response, enforced locally; followups and original-response edits through the interaction webhook; unknown handlers are reported to `on_error`, never answered implicitly; HTTP delivery with Ed25519 signature verification via `discoherence[http]`, no gateway or token needed to answer |
 | 🐛 Errors | Typed (`HTTPError` with Discord code, `RateLimited`, `GatewayError`); handler errors route to `on_error` |
 | 🧪 Testing | Transport and clock are injectable; the full test suite runs offline |
 | 🕘 API currency | v10; channel obfuscation (`CHANNEL_OBFUSCATED`, 2026-11-16) detected by flag |
@@ -56,6 +56,7 @@ client.run(os.environ["DISCORD_TOKEN"])
 
 ```sh
 uv add discoherence
+uv add "discoherence[http]"   # HTTP interactions endpoint
 uv add "discoherence[voice]"  # voice and DAVE
 ```
 

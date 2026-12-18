@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- HTTP interactions: `Client.handle_http_interaction` verifies the
+  Ed25519 signature against the application public key and
+  dispatches to the same slash, component, modal, and autocomplete
+  handlers as the gateway, returning the initial response in the
+  HTTP response body. No gateway connection or bot token is needed
+  to answer. `verify_interaction_signature` is exported for custom
+  adapters; PyNaCl ships in the new `http` extra. A runnable
+  endpoint example is in `examples/http_interactions.py`.
+
 - Documentation: prose pages may be Markdown (MyST) beside the
   reStructuredText API reference, with Octicons marking each
   explanation; the design explanation is a Markdown page

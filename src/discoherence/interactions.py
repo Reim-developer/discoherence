@@ -10,7 +10,7 @@ the original response remain available after the initial response.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Self
@@ -218,9 +218,15 @@ class Interaction:
     resolved_messages: dict[Snowflake, Message] = field(default_factory=dict[Snowflake, Message])
     _rest: RESTClient | None = field(default=None, repr=False, compare=False)
     _responded: bool = field(default=False, repr=False, compare=False)
+    _response_sink: Callable[[Json], None] | None = field(default=None, repr=False, compare=False)
 
     @classmethod
-    def from_json(cls, raw: Json, rest: RESTClient | None = None) -> Self:
+    def from_json(
+        cls,
+        raw: Json,
+        rest: RESTClient | None = None,
+        response_sink: Callable[[Json], None] | None = None,
+    ) -> Self:
         data: Json = raw.get("data") or {}
         member_raw = raw.get("member")
         member = Member.from_json(member_raw) if isinstance(member_raw, dict) else None  # pyright: ignore[reportUnknownArgumentType]
@@ -301,6 +307,7 @@ class Interaction:
                 for key, value in dict(resolved.get("messages") or {}).items()
             },
             _rest=rest,
+            _response_sink=response_sink,
         )
 
     @property
@@ -330,6 +337,12 @@ class Interaction:
                 f"interaction {self.id} already received its initial response; "
                 "use followup() or edit_original() instead"
             )
+        if self._response_sink is not None:
+            # HTTP delivery: the initial response is the HTTP response
+            # body, captured by the endpoint instead of a REST callback.
+            self._responded = True
+            self._response_sink(body)
+            return
         rest = self._require_rest()
         self._responded = True
         try:

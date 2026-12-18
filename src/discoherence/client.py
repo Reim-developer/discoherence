@@ -5,10 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import ssl
 from collections.abc import Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 if TYPE_CHECKING:
     import httpx
@@ -25,6 +26,7 @@ from discoherence.components import ActionRow
 from discoherence.events import GatewayPayload
 from discoherence.flags import Intents
 from discoherence.gateway import GatewayClient, IdentifyLimiter, Opcode, shard_for_guild
+from discoherence.http_interactions import HttpInteractionResult, verify_interaction_signature
 from discoherence.interactions import Interaction, InteractionType
 from discoherence.models import (
     Application,
@@ -355,7 +357,41 @@ class Client:
             return None
         return max(matches, key=lambda match: match[0])[1]
 
-    async def _dispatch_interaction(self, data: Json) -> None:
+    async def handle_http_interaction(
+        self,
+        body: bytes,
+        *,
+        public_key: str,
+        signature: str | None,
+        timestamp: str | None,
+    ) -> HttpInteractionResult:
+        """Handle one HTTP-delivered interaction request.
+
+        ``body`` is the raw request body exactly as received;
+        ``signature`` and ``timestamp`` are the
+        ``X-Signature-Ed25519`` and ``X-Signature-Timestamp`` header
+        values, verified against the application ``public_key``
+        before anything is parsed or dispatched. The handler's
+        initial response is returned as the result body for the
+        caller to send as the HTTP response; no bot token or gateway
+        connection is involved. Followups and original-response
+        edits still go through REST and require ``rest``.
+        """
+        if not verify_interaction_signature(public_key, signature, timestamp, body):
+            return HttpInteractionResult(status=401)
+        try:
+            data: Any = json.loads(body)
+        except ValueError:
+            return HttpInteractionResult(status=400)
+        if not isinstance(data, dict):
+            return HttpInteractionResult(status=400)
+        captured: list[Json] = []
+        await self._dispatch_interaction(cast("Json", data), response_sink=captured.append)
+        return HttpInteractionResult(status=200, body=captured[0] if captured else None)
+
+    async def _dispatch_interaction(
+        self, data: Json, response_sink: Callable[[Json], None] | None = None
+    ) -> None:
         """Route one INTERACTION_CREATE payload.
 
         Ping is answered with pong, as the protocol requires.
@@ -372,7 +408,7 @@ class Client:
         except Exception as exc:
             await self._report_error("interaction", exc)
         try:
-            interaction = Interaction.from_json(data, rest=self.rest)
+            interaction = Interaction.from_json(data, rest=self.rest, response_sink=response_sink)
             if self.application_id is None:
                 self.application_id = interaction.application_id
             match interaction.type:

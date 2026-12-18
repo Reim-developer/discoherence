@@ -11,6 +11,8 @@ Functions and Constants
 
 .. autofunction:: route
 
+.. autofunction:: verify_interaction_signature
+
 .. autodata:: ROUTES
 
 .. autodata:: __version__

@@ -59,6 +59,7 @@ type is shown in the signature, and names link to their own page.
    :maxdepth: 1
    :caption: Interactions
 
+   HttpInteractionResult
    Interaction
    InteractionResponse
    InteractionResponseType

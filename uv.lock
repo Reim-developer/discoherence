@@ -480,6 +480,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+http = [
+    { name = "pynacl" },
+]
 voice = [
     { name = "cryptography" },
     { name = "davey" },
@@ -505,10 +508,11 @@ requires-dist = [
     { name = "cryptography", marker = "extra == 'voice'", specifier = ">=42" },
     { name = "davey", marker = "extra == 'voice'", specifier = ">=0.2" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "pynacl", marker = "extra == 'http'", specifier = ">=1.5" },
     { name = "pynacl", marker = "extra == 'voice'", specifier = ">=1.5" },
     { name = "websockets", specifier = ">=14" },
 ]
-provides-extras = ["voice"]
+provides-extras = ["http", "voice"]
 
 [package.metadata.requires-dev]
 dev = [

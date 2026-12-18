@@ -70,6 +70,7 @@ from discoherence.flags import (
     MessageFlags,
     Permissions,
 )
+from discoherence.http_interactions import HttpInteractionResult, verify_interaction_signature
 from discoherence.interactions import (
     Interaction,
     InteractionResponse,
@@ -121,6 +122,7 @@ __all__ = [
     "GatewayPayload",
     "Guild",
     "HTTPError",
+    "HttpInteractionResult",
     "Intents",
     "Interaction",
     "InteractionResponse",
@@ -173,4 +175,5 @@ __all__ = [
     "prefix_command",
     "route",
     "slash_command",
+    "verify_interaction_signature",
 ]
