@@ -19,6 +19,7 @@ from discoherence.components import (
     TextInputStyle,
 )
 from discoherence.errors import (
+    AlreadyRespondedError,
     CacheMiss,
     DiscoherenceError,
     GatewayError,
@@ -32,12 +33,20 @@ from discoherence.flags import (
     MessageFlags,
     Permissions,
 )
-from discoherence.models import Channel, Embed, Guild, Member, Message, Role, User
+from discoherence.interactions import (
+    Interaction,
+    InteractionResponse,
+    InteractionResponseType,
+    InteractionType,
+)
+from discoherence.models import Application, Channel, Embed, Guild, Member, Message, Role, User
 from discoherence.rest import RESTClient
 from discoherence.snowflake import Snowflake
 
 __all__ = [
     "ActionRow",
+    "AlreadyRespondedError",
+    "Application",
     "BoundedCache",
     "Button",
     "ButtonStyle",
@@ -55,6 +64,10 @@ __all__ = [
     "Guild",
     "HTTPError",
     "Intents",
+    "Interaction",
+    "InteractionResponse",
+    "InteractionResponseType",
+    "InteractionType",
     "Member",
     "Message",
     "MessageFlags",

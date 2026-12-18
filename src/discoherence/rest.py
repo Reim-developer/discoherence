@@ -5,13 +5,15 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 
 from discoherence._version import __version__
+from discoherence.components import ActionRow, validate_rows
 from discoherence.errors import HTTPError, RateLimited
-from discoherence.models import Channel, Embed, Guild, Json, Message, User
+from discoherence.models import Application, Channel, Embed, Guild, Json, Message, User
 from discoherence.ratelimit import RateLimiter
 from discoherence.snowflake import Snowflake
 
@@ -58,7 +60,7 @@ class RESTClient:
         method: str,
         route: str,
         *,
-        json: Json | None = None,
+        json: Json | list[Json] | None = None,
         params: dict[str, Any] | None = None,
     ) -> Any:
         """One API call with bucket limiting and bounded 429 retries."""
@@ -125,6 +127,7 @@ class RESTClient:
         content: str | None = None,
         *,
         embeds: list[Embed] | None = None,
+        components: Sequence[ActionRow] | None = None,
         reply_to: Snowflake | None = None,
         suppress_notifications: bool = False,
     ) -> Message:
@@ -137,6 +140,9 @@ class RESTClient:
             if len(embeds) > 10:
                 raise ValueError("at most 10 embeds per message")
             body["embeds"] = [e.to_json() for e in embeds]
+        if components:
+            validate_rows(components)
+            body["components"] = [row.to_json() for row in components]
         if reply_to is not None:
             body["message_reference"] = {"message_id": str(reply_to)}
         if suppress_notifications:
@@ -172,8 +178,48 @@ class RESTClient:
             f"/channels/{channel_id}/messages/{message_id}/reactions/{quote(emoji, safe='')}/@me",
         )
 
+    # -- application / commands ----------------------------------------------
+    async def get_current_application(self) -> Application:
+        return Application.from_json(await self.request("GET", "/applications/@me"))
+
+    async def bulk_overwrite_global_commands(
+        self, application_id: Snowflake, commands: Sequence[Json]
+    ) -> list[Json]:
+        """Replace every global application command in one PUT."""
+        result: list[Json] = await self.request(
+            "PUT", f"/applications/{application_id}/commands", json=list(commands)
+        )
+        return result
+
+    async def bulk_overwrite_guild_commands(
+        self, application_id: Snowflake, guild_id: Snowflake, commands: Sequence[Json]
+    ) -> list[Json]:
+        """Replace every guild application command in one PUT."""
+        result: list[Json] = await self.request(
+            "PUT",
+            f"/applications/{application_id}/guilds/{guild_id}/commands",
+            json=list(commands),
+        )
+        return result
+
     # -- interactions --------------------------------------------------------
     async def create_interaction_response(
         self, interaction_id: Snowflake, token: str, body: Json
     ) -> None:
         await self.request("POST", f"/interactions/{interaction_id}/{token}/callback", json=body)
+
+    async def create_followup_message(
+        self, application_id: Snowflake, token: str, body: Json
+    ) -> Message:
+        return Message.from_json(
+            await self.request("POST", f"/webhooks/{application_id}/{token}", json=body)
+        )
+
+    async def edit_original_interaction_response(
+        self, application_id: Snowflake, token: str, body: Json
+    ) -> Message:
+        return Message.from_json(
+            await self.request(
+                "PATCH", f"/webhooks/{application_id}/{token}/messages/@original", json=body
+            )
+        )

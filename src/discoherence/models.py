@@ -231,3 +231,26 @@ class Embed:
         if self.footer_text is not None:
             out["footer"] = {"text": self.footer_text}
         return out
+
+
+@dataclass(frozen=True, slots=True)
+class Application:
+    """The bot application, as returned by GET /applications/@me."""
+
+    id: Snowflake
+    name: str
+    description: str
+    bot_public: bool
+    bot_require_code_grant: bool
+    raw: Json = field(default_factory=dict[str, Any], repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, raw: Json) -> Self:
+        return cls(
+            id=_sf(raw, "id"),
+            name=str(raw.get("name", "")),
+            description=str(raw.get("description", "")),
+            bot_public=bool(raw.get("bot_public", False)),
+            bot_require_code_grant=bool(raw.get("bot_require_code_grant", False)),
+            raw=raw,
+        )

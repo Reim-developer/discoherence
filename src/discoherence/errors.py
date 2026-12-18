@@ -41,5 +41,13 @@ class GatewayError(DiscoherenceError):
         return self.close_code in {4004, 4010, 4011, 4012, 4013, 4014}
 
 
+class AlreadyRespondedError(DiscoherenceError):
+    """An interaction received, or has not yet received, its one response.
+
+    Raised locally for a second initial response, and for a followup
+    or original-response edit attempted before the initial response.
+    """
+
+
 class CacheMiss(DiscoherenceError):
     """A cache lookup found nothing. Raised instead of returning a stale guess."""
