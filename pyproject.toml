@@ -30,6 +30,8 @@ dev = [
     "pytest-asyncio>=0.25",
     "ruff>=0.9",
     "sphinx>=9.1.1",
+    "sphinx-copybutton>=0.5.2",
+    "sphinx-design>=0.8.0",
 ]
 
 [tool.hatch.version]

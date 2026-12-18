@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Documentation: annotated signatures are shown and
+  syntax-highlighted in place instead of being moved into a
+  parameter list with invented-looking defaults; the site gains a
+  branded Furo theme, grouped API navigation, source links, copy
+  buttons, and a landing page with install tabs and design cards.
+
 - Explicit API contract: `Client` requires `intents`; slash
   commands require a command description and one description per
   option; bot tokens must be raw and unpadded (no implicit

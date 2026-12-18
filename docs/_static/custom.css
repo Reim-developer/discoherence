@@ -1,0 +1,140 @@
+/* discoherence documentation theme refinements.
+   Signature tokens come from the Sphinx Python domain; colours are
+   driven by the --disco-sig-* variables set in conf.py for both the
+   light and dark Furo palettes. */
+
+:root {
+  --disco-radius: 0.6rem;
+}
+
+/* --- API signatures: one highlighted card per object ----------------- */
+
+dl.py > dt.sig:not(.sig-inline) {
+  border: 1px solid var(--disco-sig-border);
+  border-left: 4px solid var(--color-brand-primary);
+  border-radius: var(--disco-radius);
+  font-weight: 400;
+  line-height: 1.65;
+  margin: 1.4em 0 0.7em;
+  overflow-wrap: anywhere;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0.65rem 0.9rem;
+  text-indent: 0;
+}
+
+dl.py > dt.sig .property .k,
+dl.py > dt.sig .k {
+  color: var(--disco-sig-keyword);
+  font-weight: 700;
+}
+
+dl.py > dt.sig .sig-name {
+  font-weight: 700;
+}
+
+dl.py > dt.sig .sig-param .n {
+  color: var(--disco-sig-param);
+  font-weight: 600;
+}
+
+dl.py > dt.sig .sig-param .o,
+dl.py > dt.sig .sig-return-typehint .o {
+  color: var(--disco-sig-operator);
+}
+
+dl.py > dt.sig .default_value,
+dl.py > dt.sig .default_value .pre {
+  color: var(--disco-sig-default);
+}
+
+/* Type annotations, whether linked to a documented class or plain. */
+dl.py > dt.sig a.reference,
+dl.py > dt.sig .sig-param a.reference .pre {
+  color: var(--disco-sig-type);
+  text-decoration: none;
+}
+
+dl.py > dt.sig a.reference:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+dl.py > dt.sig .viewcode-link {
+  float: right;
+  font-size: 0.82em;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+dl.py > dd {
+  margin-left: 1.1rem;
+}
+
+/* Enum / flag members and attributes read as a compact table. */
+dl.py.attribute > dt.sig,
+dl.py.data > dt.sig {
+  border-left-width: 2px;
+  margin-top: 0.8em;
+  padding-top: 0.4rem;
+  padding-bottom: 0.4rem;
+}
+
+/* --- Code blocks ----------------------------------------------------- */
+
+div.highlight {
+  border: 1px solid var(--color-background-border);
+  border-radius: var(--disco-radius);
+}
+
+div.highlight pre {
+  line-height: 1.55;
+  padding: 0.9rem 1rem;
+}
+
+code.literal {
+  border-radius: 0.35em;
+}
+
+/* --- Headings and navigation ---------------------------------------- */
+
+article h1 {
+  letter-spacing: -0.02em;
+}
+
+article h2 {
+  border-bottom: 1px solid var(--color-background-border);
+  padding-bottom: 0.25em;
+}
+
+.sidebar-brand-text {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.sidebar-tree .caption {
+  color: var(--color-brand-content);
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* --- Landing-page cards (sphinx-design) ------------------------------ */
+
+.sd-card {
+  border-radius: var(--disco-radius);
+}
+
+.sd-card .sd-card-title {
+  color: var(--color-brand-content);
+  font-weight: 700;
+}
+
+.sidebar-logo {
+  max-width: 4.5rem;
+  margin: 0 auto;
+}
+
+.sidebar-brand {
+  text-align: center;
+}
