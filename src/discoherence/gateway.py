@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Any
 
+from discoherence._token import normalize_bot_token
 from discoherence.errors import GatewayError
 from discoherence.flags import Intents
 from discoherence.models import Json
@@ -86,7 +87,7 @@ class GatewayState:
 
 def identify_payload(token: str, intents: Intents, *, shard: tuple[int, int] | None = None) -> Json:
     data: Json = {
-        "token": token,
+        "token": normalize_bot_token(token),
         "intents": int(intents),
         "properties": {"os": sys.platform, "browser": "discoherence", "device": "discoherence"},
     }
@@ -100,7 +101,11 @@ def resume_payload(token: str, state: GatewayState) -> Json:
         raise GatewayError("cannot resume without session and sequence")
     return {
         "op": Opcode.RESUME,
-        "d": {"token": token, "session_id": state.session_id, "seq": state.sequence},
+        "d": {
+            "token": normalize_bot_token(token),
+            "session_id": state.session_id,
+            "seq": state.sequence,
+        },
     }
 
 

@@ -13,6 +13,8 @@ trust_env=False, verify=True)`
   `raw_event` (unknown gateway events, delivered raw),
   `error(event, exc)`.
 - `run(token)` blocks; `await start(token)` is the async form.
+  The token may carry the `Bot ` prefix or not; both forms are
+  accepted everywhere a token is taken.
 - `application_id` is captured from the READY payload;
   `await fetch_application()` records it from REST instead.
 - `get_channel(id)`, `get_guild(id)`, `get_user(id)` read the bounded

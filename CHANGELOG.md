@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bot tokens are accepted with or without the "Bot " prefix at
+  every entry point; REST sends the header form exactly once and
+  gateway identify/resume send the raw token.
+
 - REST: `list_current_user_guilds` with cursor pagination, shard,
   and approximate member and presence counts.
 - REST: environment proxy settings are opt-in (`trust_env=False` by
