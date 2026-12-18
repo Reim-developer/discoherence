@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0
+
+- Message components and modals: buttons, string selects, text
+  inputs, and action rows, validated at construction.
+- Interaction model with typed command options (including nested
+  subcommands), component values, and modal fields; response,
+  defer, update, modal, followup, and original-response edit with
+  a local double-response guard.
+- Client dispatch for commands, components, and modal submits by
+  custom_id, exact match then longest prefix; ping answered with
+  pong; unknown commands, components, and modals answered
+  ephemerally.
+- Command sync: application_id captured from READY,
+  `sync_commands` bulk-overwrites global or guild commands.
+- REST: `get_current_application`, bulk command overwrite routes,
+  interaction followup and edit routes, components on
+  `send_message`.
+
 ## 0.1.0
 
 - Gateway v10 client with heartbeat zombie detection, resume, and

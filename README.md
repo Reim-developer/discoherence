@@ -33,7 +33,9 @@ client.run(os.environ["DISCORD_TOKEN"])
 | Rate limits | Bucket state learned from `X-RateLimit-*` headers; global 429 pauses every route; bounded retries |
 | Gateway | Heartbeat with zombie detection, resume, exponential backoff with jitter, fatal close codes stop |
 | Models | Immutable; unknown fields preserved in `raw`, never fatal on deploy day |
-| Slash commands | The typed signature is the schema; no parallel decorator arguments |
+| Slash commands | The typed signature is the schema; no parallel decorator arguments; `sync_commands` bulk-overwrites global or guild commands |
+| Components and modals | Buttons, string selects, and text inputs validated against Discord limits at construction, not by HTTP 400 |
+| Interactions | One initial response, enforced locally; followups and original-response edits through the interaction webhook; unknown commands answer ephemerally instead of hanging |
 | Errors | Typed (`HTTPError` with Discord code, `RateLimited`, `GatewayError`); handler errors route to `on_error` |
 | Testing | Transport and clock are injectable; the full test suite runs offline |
 | API currency | v10; channel obfuscation (`CHANNEL_OBFUSCATED`, 2026-11-16) detected by flag |
