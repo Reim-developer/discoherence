@@ -100,6 +100,34 @@ class RESTClient:
     async def get_user(self, user_id: Snowflake) -> User:
         return User.from_json(await self.request("GET", f"/users/{user_id}"))
 
+    async def list_current_user_guilds(
+        self,
+        *,
+        before: Snowflake | None = None,
+        after: Snowflake | None = None,
+        limit: int = 200,
+        shard: int | None = None,
+        with_counts: bool = False,
+    ) -> list[Guild]:
+        """Partial guilds the bot belongs to, in Discord's order.
+
+        ``limit`` is validated locally against Discord's 1-200 range.
+        ``shard`` is required by Discord only for large bot sharding.
+        """
+        if not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        if shard is not None and shard < 0:
+            raise ValueError("shard must be non-negative")
+        params: dict[str, Any] = {"limit": limit, "with_counts": with_counts}
+        if before is not None:
+            params["before"] = str(before)
+        if after is not None:
+            params["after"] = str(after)
+        if shard is not None:
+            params["shard"] = shard
+        rows: list[Json] = await self.request("GET", "/users/@me/guilds", params=params)
+        return [Guild.from_json(row) for row in rows]
+
     async def get_gateway_bot(self) -> Json:
         result: Json = await self.request("GET", "/gateway/bot")
         return result

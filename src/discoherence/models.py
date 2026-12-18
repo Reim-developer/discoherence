@@ -129,6 +129,7 @@ class Guild:
     owner_id: Snowflake | None
     unavailable: bool
     member_count: int | None
+    presence_count: int | None = None
     raw: Json = field(default_factory=dict[str, Any], repr=False, compare=False)
 
     @classmethod
@@ -138,7 +139,8 @@ class Guild:
             name=str(raw.get("name", "")),
             owner_id=_opt_sf(raw, "owner_id"),
             unavailable=bool(raw.get("unavailable", False)),
-            member_count=raw.get("member_count"),
+            member_count=raw.get("member_count", raw.get("approximate_member_count")),
+            presence_count=raw.get("approximate_presence_count"),
             raw=raw,
         )
 

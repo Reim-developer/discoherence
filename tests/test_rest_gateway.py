@@ -39,6 +39,36 @@ async def test_rest_send_message_and_headers() -> None:
     await rest.close()
 
 
+async def test_rest_list_current_user_guilds() -> None:
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["path"] = request.url.path
+        seen["params"] = dict(request.url.params)
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "7",
+                    "name": "empty",
+                    "approximate_member_count": 2,
+                    "approximate_presence_count": 1,
+                }
+            ],
+        )
+
+    rest = RESTClient("token", transport=httpx.MockTransport(handler))
+    guilds = await rest.list_current_user_guilds(after=Snowflake(6), limit=50, with_counts=True)
+    assert seen["path"] == "/api/v10/users/@me/guilds"
+    assert seen["params"] == {"limit": "50", "with_counts": "true", "after": "6"}
+    assert guilds[0].name == "empty"
+    assert guilds[0].member_count == 2
+    assert guilds[0].presence_count == 1
+    with pytest.raises(ValueError, match="between 1 and 200"):
+        await rest.list_current_user_guilds(limit=201)
+    await rest.close()
+
+
 async def test_rest_429_retries_then_succeeds() -> None:
     calls = 0
 

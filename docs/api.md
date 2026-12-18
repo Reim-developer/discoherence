@@ -36,7 +36,9 @@ a capacity of `0` disables storage for that kind.
 
 `RESTClient(token, *, transport=None, limiter=None,
 max_rate_limit_retries=3)`. Methods: `get_current_user`, `get_user`,
-`get_current_application`, `get_gateway_bot`, `get_guild`,
+`list_current_user_guilds(before=None, after=None, limit=200,
+shard=None, with_counts=False)`, `get_current_application`,
+`get_gateway_bot`, `get_guild`,
 `get_channel`, `list_guild_channels`, `send_message` (with
 `embeds`, `components`, `reply_to`, `suppress_notifications`),
 `edit_message`, `delete_message`, `get_message`, `add_reaction`,

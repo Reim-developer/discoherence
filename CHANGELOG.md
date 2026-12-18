@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- REST: `list_current_user_guilds` with cursor pagination, shard,
+  and approximate member and presence counts.
+
 ## 0.2.0
 
 - Message components and modals: buttons, string selects, text
