@@ -207,7 +207,10 @@ class Client:
     async def _report_error(self, event: str, exc: Exception) -> None:
         """Route to ``on_error`` when present; never kill the gateway."""
         if self._handlers.get("error"):
-            await self._emit_error(event, exc)
+            try:
+                await self._emit_error(event, exc)
+            except Exception:
+                logger.exception("on_error handler failed for %s", event)
         else:
             logger.error("unhandled error in %s handler", event, exc_info=exc)
 
@@ -290,6 +293,18 @@ class Client:
         await command.callback(interaction, **kwargs)
 
     async def handle_dispatch(self, event: str, data: Json) -> None:
+        """Dispatch one gateway event; failures route to ``on_error``.
+
+        A malformed payload or a handler failure is reported under
+        the lowercased event name and never propagates into the
+        gateway loop, where it would force a reconnect and replay.
+        """
+        try:
+            await self._handle_dispatch(event, data)
+        except Exception as exc:
+            await self._report_error(event.lower(), exc)
+
+    async def _handle_dispatch(self, event: str, data: Json) -> None:
         match event:
             case "READY":
                 self.user = User.from_json(data["user"])

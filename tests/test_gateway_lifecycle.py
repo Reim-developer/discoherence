@@ -15,7 +15,7 @@ import pytest
 from websockets.exceptions import ConnectionClosed
 from websockets.frames import Close
 
-from discoherence import Intents, RESTClient
+from discoherence import Client, Intents, RESTClient
 from discoherence.errors import GatewayError
 from discoherence.gateway import GatewayClient, GatewayState, identify_payload, resume_payload
 
@@ -123,3 +123,15 @@ async def test_gateway_close_interrupts_live_session() -> None:
     assert socket.sent, "identify was never sent"
     await gateway.aclose()
     await asyncio.wait_for(task, timeout=2)
+
+
+async def test_malformed_dispatch_routes_to_on_error() -> None:
+    client = Client()
+    errors: list[str] = []
+
+    @client.event
+    async def on_error(event: str, exc: Exception) -> None:
+        errors.append(f"{event}:{type(exc).__name__}")
+
+    await client.handle_dispatch("MESSAGE_CREATE", {"id": "10"})
+    assert errors == ["message_create:KeyError"]

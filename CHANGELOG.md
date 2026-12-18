@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Client: a malformed gateway payload routes to `on_error`
+  under the lowercased event name instead of killing the
+  gateway loop and forcing a reconnect replay.
+
 - Gateway: fatal close codes raise `GatewayError` instead of
   reconnecting forever; invalid-sequence and session-timeout
   closes drop the session before reconnecting; `aclose`

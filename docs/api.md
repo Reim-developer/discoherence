@@ -174,7 +174,8 @@ sending: `pong()`, `channel_message(...)`, `deferred(ephemeral=...)`,
 
 Handler errors route to `on_error`, or to the `discoherence.client`
 logger when no error handler is registered; they never kill the
-gateway loop.
+gateway loop. A malformed gateway payload is reported the same
+way, under the lowercased event name.
 
 ## Errors
 
