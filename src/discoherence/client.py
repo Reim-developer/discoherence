@@ -399,18 +399,24 @@ class Client:
         components and modal submits invoke their registered handler.
         An unknown command, component, modal, or autocomplete handler
         is reported to ``on_error`` and is not answered on the
-        caller's behalf; ``on_interaction`` receives every payload
-        first, so the caller can answer it explicitly. Handler errors
-        route to ``on_error`` and never kill the gateway.
+        caller's behalf; ``on_interaction`` receives the typed
+        ``Interaction`` first (the untouched payload is on
+        ``interaction.raw``), so the caller can answer it explicitly.
+        Responding inside ``on_interaction`` takes over the
+        interaction and skips typed routing; observing without
+        responding lets routing proceed. Handler errors route to
+        ``on_error`` and never kill the gateway.
         """
-        try:
-            await self._emit("interaction", data)
-        except Exception as exc:
-            await self._report_error("interaction", exc)
         try:
             interaction = Interaction.from_json(data, rest=self.rest, response_sink=response_sink)
             if self.application_id is None:
                 self.application_id = interaction.application_id
+            try:
+                await self._emit("interaction", interaction)
+            except Exception as exc:
+                await self._report_error("interaction", exc)
+            if interaction.responded:
+                return
             match interaction.type:
                 case InteractionType.PING:
                     await interaction.pong()

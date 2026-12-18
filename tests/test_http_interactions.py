@@ -142,5 +142,80 @@ async def test_http_unknown_command_is_not_answered_implicitly() -> None:
     assert [event for event, _ in errors] == ["interaction"]
 
 
+async def test_http_unknown_command_answered_explicitly_in_on_interaction() -> None:
+    key = SigningKey.generate()
+    client = Client(intents=Intents.default())
+    errors: list[tuple[str, Exception]] = []
+
+    @client.event
+    async def on_error(event: str, exc: Exception) -> None:
+        errors.append((event, exc))
+
+    @client.event
+    async def on_interaction(interaction: Interaction) -> None:
+        assert interaction.raw["data"]["name"] == "nope"
+        await interaction.respond("handled explicitly")
+
+    body, signature, timestamp = signed(key, payload(2, {"name": "nope", "type": 1, "options": []}))
+    result = await client.handle_http_interaction(
+        body,
+        public_key=key.verify_key.encode().hex(),
+        signature=signature,
+        timestamp=timestamp,
+    )
+    assert result.status == 200
+    assert result.body == {"type": 4, "data": {"content": "handled explicitly"}}
+    assert errors == []
+
+
+async def test_on_interaction_response_takes_over_routing() -> None:
+    key = SigningKey.generate()
+    client = Client(intents=Intents.default())
+    ran: list[bool] = []
+
+    @client.command(description="Ping the bot")
+    async def ping(interaction: Interaction) -> None:
+        ran.append(True)
+        await interaction.respond("pong")
+
+    @client.event
+    async def on_interaction(interaction: Interaction) -> None:
+        await interaction.respond("intercepted")
+
+    body, signature, timestamp = signed(key, payload(2, {"name": "ping", "type": 1, "options": []}))
+    result = await client.handle_http_interaction(
+        body,
+        public_key=key.verify_key.encode().hex(),
+        signature=signature,
+        timestamp=timestamp,
+    )
+    assert result.body == {"type": 4, "data": {"content": "intercepted"}}
+    assert ran == []
+
+
+async def test_on_interaction_observe_only_still_routes() -> None:
+    key = SigningKey.generate()
+    client = Client(intents=Intents.default())
+    seen: list[str | None] = []
+
+    @client.command(description="Ping the bot")
+    async def ping(interaction: Interaction) -> None:
+        await interaction.respond("pong")
+
+    @client.event
+    async def on_interaction(interaction: Interaction) -> None:
+        seen.append(interaction.command_name)
+
+    body, signature, timestamp = signed(key, payload(2, {"name": "ping", "type": 1, "options": []}))
+    result = await client.handle_http_interaction(
+        body,
+        public_key=key.verify_key.encode().hex(),
+        signature=signature,
+        timestamp=timestamp,
+    )
+    assert seen == ["ping"]
+    assert result.body == {"type": 4, "data": {"content": "pong"}}
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

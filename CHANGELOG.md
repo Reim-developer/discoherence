@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `on_interaction` receives the typed `Interaction` (untouched
+  payload on `interaction.raw`) instead of the raw payload dict, so
+  an unknown command, component, modal, or autocomplete handler can
+  be answered explicitly there, over the gateway and over HTTP
+  alike. Responding inside `on_interaction` takes over the
+  interaction and skips typed routing; observing without responding
+  lets routing proceed.
+
 - HTTP interactions: `Client.handle_http_interaction` verifies the
   Ed25519 signature against the application public key and
   dispatches to the same slash, component, modal, and autocomplete

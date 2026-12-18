@@ -58,14 +58,14 @@ async def test_ready_captures_application_id() -> None:
 async def test_ping_answered_with_pong_and_raw_emitted() -> None:
     calls: list[tuple[str, str, Any]] = []
     client = make_client(calls)
-    raw_seen: list[dict[str, Any]] = []
+    seen: list[Interaction] = []
 
     @client.event
-    async def on_interaction(data: dict[str, Any]) -> None:
-        raw_seen.append(data)
+    async def on_interaction(interaction: Interaction) -> None:
+        seen.append(interaction)
 
     await client.handle_dispatch("INTERACTION_CREATE", payload(1))
-    assert raw_seen[0]["type"] == 1
+    assert seen[0].raw["type"] == 1
     assert calls == [("POST", "/api/v10/interactions/100/tok/callback", {"type": 1})]
     assert client.application_id == Snowflake(42)
 
