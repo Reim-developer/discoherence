@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from discoherence._token import normalize_bot_token
+from discoherence._token import validate_bot_token
 from discoherence._version import __version__
 from discoherence.components import ActionRow, Poll, TopLevelComponent, validate_rows, validate_v2
 from discoherence.errors import HTTPError, RateLimited
@@ -71,7 +71,7 @@ class RESTClient:
             trust_env=trust_env,
             verify=verify,
             headers={
-                "Authorization": f"Bot {normalize_bot_token(token)}",
+                "Authorization": f"Bot {validate_bot_token(token)}",
                 "User-Agent": (
                     f"DiscordBot (https://github.com/Reim-developer/discoherence, {__version__})"
                 ),

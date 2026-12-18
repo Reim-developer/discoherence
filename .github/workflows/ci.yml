@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +14,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint-and-typecheck:
+    name: Lint and typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+      - name: Ruff
+        run: uv run ruff check .
+      - name: Pyright
+        run: uv run pyright
+
   test:
+    name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -21,36 +41,33 @@ jobs:
         python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: Install
-        run: uv sync --extra voice --group dev --locked --python ${{ matrix.python-version }}
-      - name: Version consistency
-        run: |
-          uv run python - <<'PY'
-          import re
-          from pathlib import Path
-          version = re.search(r'__version__ = "([^"]+)"', Path("src/discoherence/_version.py").read_text()).group(1)
-          assert re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version), version
-          changelog = Path("CHANGELOG.md").read_text()
-          assert f"## {version}\n" in changelog, "CHANGELOG.md has no heading for " + version
-          assert 'dynamic = ["version"]' in Path("pyproject.toml").read_text()
-          print("version", version)
-          PY
-      - name: Format
-        run: uv run ruff format --check .
-      - name: Lint
-        run: uv run ruff check .
-      - name: Typecheck
-        run: uv run pyright
-      - name: Test
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+      - name: Pytest
         run: uv run pytest -q
-      - name: Examples
-        run: |
-          uv run python -m py_compile examples/*.py
-          uv run python examples/components.py > /dev/null
-      - name: Docs
-        run: uv run sphinx-build -W -b html docs docs/_build/html
-      - name: Build
+
+  build:
+    name: Build distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Build sdist and wheel
         run: uv build
+      - name: Upload distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error

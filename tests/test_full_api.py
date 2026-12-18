@@ -113,7 +113,12 @@ async def test_prefix_autocomplete_context_menu_dispatch() -> None:
     await client.handle_dispatch("MESSAGE_CREATE", message.raw)
     assert seen["prefix"] == (3, 'hello "wide world"')
 
-    @client.command(name="fruit", description="Pick", autocomplete=("name",))
+    @client.command(
+        name="fruit",
+        description="Pick",
+        descriptions={"name": "Fruit name"},
+        autocomplete=("name",),
+    )
     async def fruit(interaction: Any, name: str) -> None:
         seen["fruit"] = name
 

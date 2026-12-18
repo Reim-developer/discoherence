@@ -75,13 +75,16 @@ class CachePolicy:
         return cls(guilds=0, channels=0, users=0, messages=0)
 
 
+DEFAULT_CACHE_POLICY = CachePolicy()
+
+
 class Cache:
     """Entity caches fed by gateway events."""
 
     __slots__ = ("channels", "guilds", "messages", "policy", "users")
 
-    def __init__(self, policy: CachePolicy | None = None) -> None:
-        self.policy = policy or CachePolicy()
+    def __init__(self, policy: CachePolicy = DEFAULT_CACHE_POLICY) -> None:
+        self.policy = policy
         self.guilds: BoundedCache[Snowflake, Guild] = BoundedCache(self.policy.guilds)
         self.channels: BoundedCache[Snowflake, Channel] = BoundedCache(self.policy.channels)
         self.users: BoundedCache[Snowflake, User] = BoundedCache(self.policy.users)

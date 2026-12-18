@@ -75,7 +75,10 @@ def test_embed_validation() -> None:
 
 
 def test_slash_command_signature_is_schema() -> None:
-    @slash_command(description="Roll dice")
+    @slash_command(
+        description="Roll dice",
+        descriptions={"sides": "Number of sides", "label": "Result label"},
+    )
     async def roll(interaction: object, sides: int, label: str | None = None) -> None:
         del interaction, sides, label
 

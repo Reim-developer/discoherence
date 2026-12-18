@@ -8,11 +8,11 @@ Run with DISCORD_TOKEN set:
 
 import os
 
-from discoherence import Choice, Client, CommandType, Interaction
+from discoherence import Choice, Client, CommandType, Intents, Interaction
 
 FRUITS = ("apple", "apricot", "banana", "blueberry", "cherry")
 
-client = Client()
+client = Client(intents=Intents.default())
 
 
 @client.event
@@ -21,7 +21,11 @@ async def on_ready() -> None:
     print(f"Logged in as {client.user}; commands synced")
 
 
-@client.command(description="Pick a fruit", autocomplete=("name",))
+@client.command(
+    description="Pick a fruit",
+    descriptions={"name": "Fruit name"},
+    autocomplete=("name",),
+)
 async def fruit(interaction: Interaction, name: str) -> None:
     await interaction.respond(f"You picked {name}.")
 

@@ -1,24 +1,19 @@
 # Copyright 2026 Scheherazade
 # SPDX-License-Identifier: Apache-2.0
-"""Bot token normalization.
+"""Bot token validation.
 
-Discord wants the raw token in gateway payloads and the
-``Bot <token>`` form in the REST ``Authorization`` header. Callers
-routinely paste the header form into both places, so every entry
-point accepts either form and stores the raw token; each transport
-adds exactly the form it needs.
+Callers pass the raw token exactly as issued. The library does not
+strip whitespace or remove an ``Authorization`` header prefix on the
+caller's behalf; each transport adds the form Discord requires.
 """
 
 from __future__ import annotations
 
 
-def normalize_bot_token(token: str) -> str:
-    """Return the raw token, accepting an optional ``Bot `` prefix."""
-    value = token.strip()
-    if value.lower() == "bot":
-        value = ""
-    elif value[:4].lower() == "bot ":
-        value = value[4:].strip()
-    if not value:
-        raise ValueError("bot token must not be empty")
-    return value
+def validate_bot_token(token: str) -> str:
+    """Return ``token`` unchanged, or reject a non-raw form."""
+    if not token or token != token.strip() or token[:4].lower() == "bot ":
+        raise ValueError(
+            "bot token must be the raw bot token, without surrounding whitespace or a 'Bot ' prefix"
+        )
+    return token

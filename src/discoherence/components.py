@@ -771,6 +771,8 @@ class FileUpload:
             raise ValueError("file upload values must be within 0-10")
         if len(self.file_types) > 10:
             raise ValueError("file upload allows at most 10 file types")
+        if any(kind != kind.lower() or not kind for kind in self.file_types):
+            raise ValueError("file upload file_types must be lowercase extensions")
 
     def to_json(self) -> Json:
         out: Json = {
@@ -781,7 +783,7 @@ class FileUpload:
             "required": self.required,
         }
         if self.file_types:
-            out["file_types"] = [kind.lower() for kind in self.file_types]
+            out["file_types"] = list(self.file_types)
         return out
 
 

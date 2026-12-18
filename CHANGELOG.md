@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Explicit API contract: `Client` requires `intents`; slash
+  commands require a command description and one description per
+  option; bot tokens must be raw and unpadded (no implicit
+  stripping or "Bot " prefix removal); prefix matching is exact
+  with no stripping after the prefix, and only a `Rest`-annotated
+  parameter consumes the remainder, preserving its spacing;
+  prefix `bool` accepts only `true`/`false`; file-upload types
+  must already be lowercase; one shard runs unless a count, ids,
+  or `shard_count="recommended"` is given explicitly; unknown
+  commands, components, modals, and autocomplete handlers are
+  reported to `on_error` instead of being answered implicitly;
+  a `Snowflake` option stays a `Snowflake` instead of being
+  replaced by a resolved entity.
+
 ## 0.3.0
 
 - Full Discord API v10 route registry: all 250 official operations

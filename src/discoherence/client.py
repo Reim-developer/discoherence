@@ -8,7 +8,7 @@ import asyncio
 import logging
 import ssl
 from collections.abc import Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     import httpx
@@ -20,13 +20,23 @@ from discoherence.app_commands import (
     context_menu_command,
     slash_command,
 )
-from discoherence.cache import Cache, CachePolicy
+from discoherence.cache import DEFAULT_CACHE_POLICY, Cache, CachePolicy
 from discoherence.components import ActionRow
 from discoherence.events import GatewayPayload
 from discoherence.flags import Intents
 from discoherence.gateway import GatewayClient, IdentifyLimiter, Opcode, shard_for_guild
 from discoherence.interactions import Interaction, InteractionType
-from discoherence.models import Application, Channel, Embed, Guild, Json, Message, User
+from discoherence.models import (
+    Application,
+    Channel,
+    Embed,
+    Guild,
+    Json,
+    Member,
+    Message,
+    Role,
+    User,
+)
 from discoherence.prefix import CommandError, PrefixCommand, prefix_command
 from discoherence.rest import RESTClient
 from discoherence.snowflake import Snowflake
@@ -45,22 +55,35 @@ class Client:
     receive typed models, unknown gateway events are delivered raw to
     ``on_raw_event`` instead of being dropped, and a handler exception
     is reported to ``on_error`` without killing the gateway loop.
+    ``intents`` is required; nothing user-facing is invented or
+    stripped on the caller's behalf.
     """
 
     def __init__(
         self,
         *,
-        intents: Intents | None = None,
-        cache_policy: CachePolicy | None = None,
+        intents: Intents,
+        cache_policy: CachePolicy = DEFAULT_CACHE_POLICY,
         rest: RESTClient | None = None,
         proxy: str | httpx.Proxy | httpx.URL | None = None,
         trust_env: bool = False,
         verify: bool | str | ssl.SSLContext = True,
         command_prefix: str | Sequence[str] | Callable[[Message], str | None] | None = None,
-        shard_count: int | None = None,
+        shard_count: int | Literal["recommended"] = 1,
         shard_ids: Sequence[int] | None = None,
     ) -> None:
-        self.intents = intents if intents is not None else Intents.default()
+        if isinstance(command_prefix, str) and not command_prefix:
+            raise ValueError("command_prefix must not be empty")
+        if (
+            command_prefix is not None
+            and not callable(command_prefix)
+            and not isinstance(command_prefix, str)
+            and (not command_prefix or any(not item for item in command_prefix))
+        ):
+            raise ValueError("command_prefix entries must not be empty")
+        if isinstance(shard_count, int) and shard_count < 1:
+            raise ValueError("shard_count must be at least 1")
+        self.intents = intents
         self.cache = Cache(cache_policy)
         self._proxy = proxy
         self._trust_env = trust_env
@@ -79,7 +102,7 @@ class Client:
         self._gateways: dict[int, GatewayClient] = {}
         self._ready = asyncio.Event()
         self.command_prefix = command_prefix
-        self.shard_count = shard_count
+        self.shard_count: int | Literal["recommended"] = shard_count
         self.shard_ids = tuple(shard_ids) if shard_ids is not None else None
         self._prefix_commands: dict[str, PrefixCommand] = {}
         self._autocomplete_handlers: dict[str, Callable[..., Awaitable[Any]]] = {}
@@ -104,7 +127,8 @@ class Client:
         self,
         *,
         name: str | None = None,
-        description: str = "No description.",
+        description: str,
+        descriptions: dict[str, str] | None = None,
         autocomplete: tuple[str, ...] = (),
         choices: dict[str, tuple[Choice, ...]] | None = None,
         nsfw: bool = False,
@@ -121,6 +145,7 @@ class Client:
             command = slash_command(
                 name=name,
                 description=description,
+                descriptions=descriptions,
                 autocomplete=autocomplete,
                 choices=choices,
                 nsfw=nsfw,
@@ -228,7 +253,8 @@ class Client:
         gateway_info = await self.rest.get_gateway_bot()
         url = str(gateway_info["url"])
         recommended = int(gateway_info.get("shards", 1))  # pyright: ignore[reportUnknownArgumentType]
-        count = self.shard_count if self.shard_count is not None else recommended
+        shard_count: int | Literal["recommended"] = self.shard_count
+        count = recommended if shard_count == "recommended" else shard_count
         ids = self.shard_ids if self.shard_ids is not None else tuple(range(count))
         if count < 1 or not ids or any(shard_id < 0 or shard_id >= count for shard_id in ids):
             raise ValueError("invalid shard configuration")
@@ -332,13 +358,14 @@ class Client:
     async def _dispatch_interaction(self, data: Json) -> None:
         """Route one INTERACTION_CREATE payload.
 
-        Ping is answered with pong. Application commands invoke the
-        registered callback; components and modal submits invoke their
-        registered handler. An unknown command, component, or modal
-        receives an ephemeral "unknown" response so the user is never
-        left with a hanging interaction. Autocomplete interactions are
-        delivered raw to ``on_interaction`` only. Handler errors route
-        to ``on_error`` and never kill the gateway.
+        Ping is answered with pong, as the protocol requires.
+        Application commands invoke the registered callback;
+        components and modal submits invoke their registered handler.
+        An unknown command, component, modal, or autocomplete handler
+        is reported to ``on_error`` and is not answered on the
+        caller's behalf; ``on_interaction`` receives every payload
+        first, so the caller can answer it explicitly. Handler errors
+        route to ``on_error`` and never kill the gateway.
         """
         try:
             await self._emit("interaction", data)
@@ -360,13 +387,21 @@ class Client:
                         interaction.custom_id,
                     )
                     if handler is None:
-                        await interaction.respond("Unknown component.", ephemeral=True)
+                        await self._report_error(
+                            "interaction",
+                            CommandError(f"unknown component: {interaction.custom_id}"),
+                        )
                     else:
                         await handler(interaction)
                 case InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE:
                     handler = self._autocomplete_handlers.get(interaction.command_name or "")
                     if handler is None:
-                        await interaction.autocomplete([])
+                        await self._report_error(
+                            "interaction",
+                            CommandError(
+                                f"unknown autocomplete handler: {interaction.command_name}"
+                            ),
+                        )
                     else:
                         result = await handler(interaction)
                         if result is not None and not interaction.responded:
@@ -376,7 +411,10 @@ class Client:
                         self._modal_handlers, self._modal_prefixes, interaction.custom_id
                     )
                     if handler is None:
-                        await interaction.respond("Unknown modal.", ephemeral=True)
+                        await self._report_error(
+                            "interaction",
+                            CommandError(f"unknown modal: {interaction.custom_id}"),
+                        )
                     else:
                         await handler(interaction)
                 case _:
@@ -391,20 +429,25 @@ class Client:
         if command is None and interaction.command_name is not None:
             command = self._commands.get(interaction.command_name)
         if command is None:
-            await interaction.respond("Unknown command.", ephemeral=True)
-            return
+            raise CommandError(f"unknown command: {interaction.command_name}")
         kwargs: dict[str, Any] = dict(command.defaults)
+        parameter_types = dict(command.parameter_types)
         for option in command.options:
             if option.name in interaction.options:
                 value = interaction.options[option.name]
-                if isinstance(value, Snowflake):
-                    value = (
-                        interaction.resolved_members.get(value)
-                        or interaction.resolved_users.get(value)
-                        or interaction.resolved_channels.get(value)
-                        or interaction.resolved_roles.get(value)
-                        or value
-                    )
+                hint = parameter_types.get(option.name)
+                if isinstance(value, Snowflake) and hint in {User, Member, Channel, Role}:
+                    resolved: dict[Snowflake, Any] = {
+                        User: interaction.resolved_users,
+                        Member: interaction.resolved_members,
+                        Channel: interaction.resolved_channels,
+                        Role: interaction.resolved_roles,
+                    }[hint]
+                    if value not in resolved:
+                        raise CommandError(
+                            f"resolved {hint.__name__} missing for option {option.name!r}"
+                        )
+                    value = resolved[value]
                 kwargs[option.name] = value
         await command.callback(interaction, **kwargs)
 
@@ -509,10 +552,19 @@ class Client:
             prefix = next(
                 (item for item in self.command_prefix if message.content.startswith(item)), None
             )
-        if not prefix:
+        if prefix is None:
             return
-        rest = message.content[len(prefix) :].lstrip()
-        if not rest:
+        if not prefix or not message.content.startswith(prefix):
+            await self._emit(
+                "command_error",
+                message,
+                CommandError("command_prefix callable must return a prefix of the message"),
+            )
+            return
+        # Exact matching: nothing is stripped after the prefix. A
+        # caller who wants "! ping" writes the space into the prefix.
+        rest = message.content[len(prefix) :]
+        if not rest or rest[0].isspace():
             return
         name, _, arguments = rest.partition(" ")
         command = self._prefix_commands.get(name)
@@ -530,7 +582,7 @@ class Client:
             if self._gateway is None:
                 raise RuntimeError("client is not connected")
             return self._gateway
-        count = self.shard_count or max(self._gateways) + 1
+        count = max(self._gateways) + 1
         shard_id = shard_for_guild(int(guild_id), count) if guild_id is not None else 0
         gateway = self._gateways.get(shard_id)
         if gateway is None:

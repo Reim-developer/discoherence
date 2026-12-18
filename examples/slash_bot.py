@@ -13,13 +13,14 @@ from discoherence import (
     Button,
     ButtonStyle,
     Client,
+    Intents,
     Interaction,
     Modal,
     TextInput,
     TextInputStyle,
 )
 
-client = Client()
+client = Client(intents=Intents.default())
 
 
 @client.event

@@ -28,6 +28,7 @@ client.run(os.environ["DISCORD_TOKEN"])
 
 | Concern | discoherence |
 | --- | --- |
+| Explicitness | Required intents and command/option descriptions; raw unpadded bot token; exact prefix matching with no stripping; unknown interactions are reported, not answered implicitly |
 | Typing | `pyright --strict` clean; snowflakes are a distinct type, not bare `int` |
 | Cache | Bounded LRU per entity kind, configured by `CachePolicy`; memory is a limit, not a surprise |
 | Rate limits | Bucket state learned from `X-RateLimit-*` headers; global 429 pauses every route; bounded retries |
@@ -36,10 +37,10 @@ client.run(os.environ["DISCORD_TOKEN"])
 | Slash commands | The typed signature is the schema; no parallel decorator arguments; `sync_commands` bulk-overwrites global or guild commands |
 | Components and modals | Buttons, entity selects, Components V2 layout, and modern modal fields validated against Discord limits at construction, not by HTTP 400 |
 | Voice | Gateway v8, UDP media, AEAD transport, and DAVE end-to-end encryption via `discoherence[voice]` |
-| Sharding | Recommended or explicit shards, max-concurrency identify buckets, guild routing |
+| Sharding | One shard by default; explicit count, ids, or opt-in `shard_count="recommended"`, max-concurrency identify buckets, guild routing |
 | Commands | Slash, context menu, autocomplete, and prefix commands, all declared from typed signatures |
 | API coverage | All 250 official v10 operations in the route registry; all 82 gateway receive events |
-| Interactions | One initial response, enforced locally; followups and original-response edits through the interaction webhook; unknown commands answer ephemerally instead of hanging |
+| Interactions | One initial response, enforced locally; followups and original-response edits through the interaction webhook; unknown handlers are reported to `on_error`, never answered implicitly |
 | Errors | Typed (`HTTPError` with Discord code, `RateLimited`, `GatewayError`); handler errors route to `on_error` |
 | Testing | Transport and clock are injectable; the full test suite runs offline |
 | API currency | v10; channel obfuscation (`CHANNEL_OBFUSCATED`, 2026-11-16) detected by flag |

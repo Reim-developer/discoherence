@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from discoherence import Client, Interaction, RESTClient, Snowflake
+from discoherence import Client, Intents, Interaction, RESTClient, Snowflake
 
 
 def make_client(calls: list[tuple[str, str, Any]]) -> Client:
@@ -21,7 +21,10 @@ def make_client(calls: list[tuple[str, str, Any]]) -> Client:
             return httpx.Response(200, json=body)
         return httpx.Response(204)
 
-    return Client(rest=RESTClient("token", transport=httpx.MockTransport(handler)))
+    return Client(
+        intents=Intents.default(),
+        rest=RESTClient("token", transport=httpx.MockTransport(handler)),
+    )
 
 
 def payload(kind: int, data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -72,7 +75,10 @@ async def test_command_dispatch_typed_kwargs_and_defaults() -> None:
     client = make_client(calls)
     seen: list[tuple[int, str]] = []
 
-    @client.command(description="Roll dice")
+    @client.command(
+        description="Roll dice",
+        descriptions={"sides": "Number of sides", "label": "Result label"},
+    )
     async def roll(interaction: Interaction, sides: int, label: str = "roll") -> None:
         seen.append((sides, label))
         await interaction.respond(f"{label}: {sides}")
@@ -86,14 +92,18 @@ async def test_command_dispatch_typed_kwargs_and_defaults() -> None:
     assert client.commands[0].name == "roll"
 
 
-async def test_unknown_command_gets_ephemeral_response() -> None:
+async def test_unknown_command_is_reported_not_answered() -> None:
     calls: list[tuple[str, str, Any]] = []
     client = make_client(calls)
+    errors: list[str] = []
+
+    @client.event
+    async def on_error(event: str, exc: Exception) -> None:
+        errors.append(f"{event}:{exc}")
+
     await client.handle_dispatch("INTERACTION_CREATE", payload(2, {"name": "nope", "options": []}))
-    assert calls[0][2] == {
-        "type": 4,
-        "data": {"content": "Unknown command.", "flags": 64},
-    }
+    assert calls == []
+    assert errors == ["interaction:unknown command: nope"]
 
 
 async def test_component_exact_and_prefix_handlers() -> None:
@@ -123,7 +133,7 @@ async def test_component_exact_and_prefix_handlers() -> None:
     )
     assert seen == ["exact", "item:123"]
     assert calls[0][2] == {"type": 7, "data": {"content": "confirmed"}}
-    assert calls[2][2]["data"] == {"content": "Unknown component.", "flags": 64}
+    assert len(calls) == 2  # unknown component is reported, not answered
 
 
 async def test_modal_submit_handler() -> None:

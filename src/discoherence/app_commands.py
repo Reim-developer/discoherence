@@ -78,7 +78,7 @@ class Option:
     name: str
     type: OptionType
     required: bool
-    description: str = "No description."
+    description: str
     choices: tuple[Choice, ...] = ()
     autocomplete: bool = False
     min_value: int | float | None = None
@@ -140,6 +140,7 @@ class SlashCommand:
     callback: Callable[..., Awaitable[None]]
     options: tuple[Option, ...]
     defaults: tuple[tuple[str, Any], ...] = ()
+    parameter_types: tuple[tuple[str, Any], ...] = ()
     type: CommandType = CommandType.CHAT_INPUT
     nsfw: bool = False
 
@@ -168,7 +169,7 @@ class SlashCommand:
 type ApplicationCommand = SlashCommand
 
 
-def _option_for(param: inspect.Parameter, hint: Any) -> Option:
+def _option_for(param: inspect.Parameter, hint: Any, description: str) -> Option:
     required = param.default is inspect.Parameter.empty
     resolved = hint
     if get_origin(hint) is types.UnionType or get_origin(hint) is typing.Union:
@@ -182,18 +183,23 @@ def _option_for(param: inspect.Parameter, hint: Any) -> Option:
             f"unsupported option type {hint!r} for parameter {param.name!r}; "
             "supported: str, int, bool, float and their Optional forms"
         )
-    return Option(name=param.name, type=option_type, required=required)
+    return Option(name=param.name, type=option_type, required=required, description=description)
 
 
 def slash_command(
     *,
     name: str | None = None,
-    description: str = "No description.",
+    description: str,
+    descriptions: dict[str, str] | None = None,
     autocomplete: tuple[str, ...] = (),
     choices: dict[str, tuple[Choice, ...]] | None = None,
     nsfw: bool = False,
 ) -> Callable[[Callable[..., Awaitable[None]]], SlashCommand]:
-    """Declare a slash command from a typed coroutine function."""
+    """Declare a slash command from a typed coroutine function.
+
+    ``description`` and one ``descriptions`` entry per option are
+    required: the library does not invent user-facing text.
+    """
 
     def decorator(fn: Callable[..., Awaitable[None]]) -> SlashCommand:
         hints = typing.get_type_hints(fn)
@@ -202,9 +208,16 @@ def slash_command(
             raise TypeError("slash command must take an interaction parameter")
         from dataclasses import replace
 
+        option_descriptions = descriptions or {}
+        for p in params[1:]:
+            if p.name not in option_descriptions:
+                raise ValueError(f"option description is required for {p.name!r}")
+        unknown = set(option_descriptions) - {p.name for p in params[1:]}
+        if unknown:
+            raise ValueError(f"descriptions for unknown options: {sorted(unknown)!r}")
         options = tuple(
             replace(
-                _option_for(p, hints.get(p.name, str)),
+                _option_for(p, hints.get(p.name, str), option_descriptions[p.name]),
                 autocomplete=p.name in autocomplete,
                 choices=(choices or {}).get(p.name, ()),
             )
@@ -219,6 +232,7 @@ def slash_command(
             callback=fn,
             options=options,
             defaults=defaults,
+            parameter_types=tuple((p.name, hints.get(p.name, str)) for p in params[1:]),
             nsfw=nsfw,
         )
 

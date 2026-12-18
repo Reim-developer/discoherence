@@ -3,9 +3,11 @@
 """Prefix commands declared from typed signatures.
 
 The same contract as slash commands: the signature is the schema.
-Arguments split with shell quoting, a trailing ``str`` parameter
-named ``rest`` (or annotated ``Rest``) consumes the remainder, and
-mentions convert to ``Snowflake`` values.
+Arguments split with shell quoting. Only a parameter annotated
+``Rest`` consumes the remainder, exactly as written after the one
+delimiter following the preceding argument; a parameter merely
+named ``rest`` is an ordinary ``str``. Mentions convert to
+``Snowflake`` values only for a ``Snowflake`` parameter.
 """
 
 from __future__ import annotations
@@ -36,6 +38,8 @@ class _Rest:
 Rest = Annotated[str, _Rest()]
 
 _MENTION = re.compile(r"^<[@#](?:!|&)?(\d+)>$")
+_INTEGER = re.compile(r"^[+-]?\d+$")
+_NUMBER = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 
 
 def _convert(value: str, hint: Any, name: str) -> Any:
@@ -49,14 +53,17 @@ def _convert(value: str, hint: Any, name: str) -> Any:
         if hint is str:
             return value
         if hint is int:
+            if not _INTEGER.match(value):
+                raise CommandError(f"invalid value for {name}: {value!r}")
             return int(value)
         if hint is float:
+            if not _NUMBER.match(value):
+                raise CommandError(f"invalid value for {name}: {value!r}")
             return float(value)
         if hint is bool:
-            lowered = value.lower()
-            if lowered in {"true", "yes", "on", "1"}:
+            if value == "true":
                 return True
-            if lowered in {"false", "no", "off", "0"}:
+            if value == "false":
                 return False
             raise CommandError(f"invalid value for {name}: {value!r}")
         if hint is Snowflake:
@@ -65,6 +72,52 @@ def _convert(value: str, hint: Any, name: str) -> Any:
     except (ValueError, TypeError) as exc:
         raise CommandError(f"invalid value for {name}: {value!r}") from exc
     raise CommandError(f"unsupported prefix parameter type {hint!r} for {name}")
+
+
+def _token_spans(text: str) -> list[tuple[int, int]]:
+    """Raw spans of shell-quoted tokens, in ``shlex.split`` order."""
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(text):
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            break
+        start = index
+        quote: str | None = None
+        while index < len(text):
+            char = text[index]
+            if quote is not None:
+                if char == quote:
+                    quote = None
+                elif char == "\\" and quote == '"' and index + 1 < len(text):
+                    index += 1
+            elif char in {"'", '"'}:
+                quote = char
+            elif char == "\\" and index + 1 < len(text):
+                index += 1
+            elif char.isspace():
+                break
+            index += 1
+        spans.append((start, index))
+    return spans
+
+
+def _remainder(argument_text: str, consumed: int) -> str:
+    """Text after ``consumed`` arguments and one delimiter character.
+
+    Nothing is stripped: extra leading, internal, and trailing
+    spacing reaches the handler exactly as the user typed it.
+    """
+    if consumed == 0:
+        return argument_text
+    spans = _token_spans(argument_text)
+    if consumed > len(spans):
+        return ""
+    end = spans[consumed - 1][1]
+    if end < len(argument_text) and argument_text[end].isspace():
+        end += 1
+    return argument_text[end:]
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,20 +138,13 @@ class PrefixCommand:
         index = 0
         for position, param in enumerate(params):
             hint = hints.get(param.name, str)
-            is_rest = param.name == "rest" or (
-                get_origin(hint) is Annotated
-                and any(isinstance(arg, _Rest) for arg in get_args(hint)[1:])
+            is_rest = get_origin(hint) is Annotated and any(
+                isinstance(arg, _Rest) for arg in get_args(hint)[1:]
             )
             if is_rest:
-                # Re-split only up to this parameter so the remainder
-                # keeps its original spacing and quoting.
-                consumed = tokens[:index]
-                remainder = argument_text
-                for token in consumed:
-                    found = remainder.find(token)
-                    if found >= 0:
-                        remainder = remainder[found + len(token) :]
-                kwargs[param.name] = remainder.strip()
+                if position != len(params) - 1:
+                    raise CommandError("Rest parameter must be the last parameter")
+                kwargs[param.name] = _remainder(argument_text, index)
                 index = len(tokens)
                 break
             if index >= len(tokens):
@@ -108,7 +154,6 @@ class PrefixCommand:
                 continue
             kwargs[param.name] = _convert(tokens[index], hint, param.name)
             index += 1
-            _ = position
         if index < len(tokens):
             raise CommandError(f"too many arguments for {self.name}")
         await self.callback(message, **kwargs)

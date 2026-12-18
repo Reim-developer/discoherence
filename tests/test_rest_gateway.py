@@ -184,7 +184,7 @@ async def test_client_dispatch_message_and_cache() -> None:
 
 
 async def test_client_handler_error_routed_not_fatal() -> None:
-    client = Client()
+    client = Client(intents=Intents.default())
     errors: list[str] = []
 
     @client.event
