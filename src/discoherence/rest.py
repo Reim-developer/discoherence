@@ -5,21 +5,42 @@
 from __future__ import annotations
 
 import asyncio
+import json as json_module
 import ssl
-from collections.abc import Sequence
+import typing
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from discoherence._token import normalize_bot_token
 from discoherence._version import __version__
-from discoherence.components import ActionRow, validate_rows
+from discoherence.components import ActionRow, Poll, TopLevelComponent, validate_rows, validate_v2
 from discoherence.errors import HTTPError, RateLimited
 from discoherence.models import Application, Channel, Embed, Guild, Json, Message, User
 from discoherence.ratelimit import RateLimiter
+from discoherence.routes import Route
+from discoherence.routes import route as lookup_route
 from discoherence.snowflake import Snowflake
 
 API_BASE = "https://discord.com/api/v10"
+
+
+@dataclass(frozen=True, slots=True)
+class File:
+    """One multipart upload part."""
+
+    filename: str
+    data: bytes
+    content_type: str = "application/octet-stream"
+    description: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.filename:
+            raise ValueError("file filename must not be empty")
+        if self.description is not None and len(self.description) > 1024:
+            raise ValueError("file description exceeds 1024 characters")
 
 
 class RESTClient:
@@ -68,20 +89,98 @@ class RESTClient:
     async def __aexit__(self, *exc: object) -> None:
         await self.close()
 
+    async def call(
+        self,
+        operation: str | Route,
+        *,
+        path_params: Mapping[str, Any] | None = None,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+        files: Sequence[File] | None = None,
+        reason: str | None = None,
+    ) -> Any:
+        """Call any operation in the official v10 registry by id.
+
+        This is the full-coverage surface: all 250 stable operations
+        are callable here with path-parameter validation, whether or
+        not a typed convenience method wraps them yet.
+        """
+        spec = lookup_route(operation) if isinstance(operation, str) else operation
+        unknown_query = [name for name in (params or {}) if name not in spec.query_params]
+        if unknown_query:
+            raise ValueError(f"{spec.operation_id} unknown query parameters: {unknown_query}")
+        if json is not None and not spec.has_body:
+            raise ValueError(f"{spec.operation_id} does not accept a request body")
+        return await self.request(
+            spec.method,
+            spec.render(**dict(path_params or {})),
+            json=typing.cast("Any", json),
+            params=params,
+            files=files,
+            reason=reason,
+            bucket_key=f"{spec.method} {spec.path}",
+        )
+
     async def request(
         self,
         method: str,
         route: str,
         *,
-        json: Json | list[Json] | None = None,
+        json: Any = None,
         params: dict[str, Any] | None = None,
+        files: Sequence[File] | None = None,
+        reason: str | None = None,
+        bucket_key: str | None = None,
     ) -> Any:
-        """One API call with bucket limiting and bounded 429 retries."""
+        """One API call with bucket limiting and bounded 429 retries.
+
+        ``files`` switches the request to multipart form data with a
+        ``payload_json`` part, as Discord requires for uploads.
+        ``reason`` sets the audit-log reason header.
+        """
         attempt = 0
+        key = bucket_key or route
         while True:
-            await self._limiter.acquire(route)
-            response = await self._http.request(method, route, json=json, params=params)
-            self._limiter.update(route, response.headers)
+            await self._limiter.acquire(key)
+            headers: dict[str, str] = {}
+            if reason is not None:
+                headers["X-Audit-Log-Reason"] = reason
+            if files:
+                payload: Json = {**json} if isinstance(json, dict) else {}  # pyright: ignore[reportUnknownArgumentType]
+                payload["attachments"] = [
+                    {
+                        "id": index,
+                        "filename": file.filename,
+                        **(
+                            {"description": file.description}
+                            if file.description is not None
+                            else {}
+                        ),
+                    }
+                    for index, file in enumerate(files)
+                ]
+                multipart: dict[str, Any] = {
+                    "payload_json": (None, json_module.dumps(payload), "application/json")
+                }
+                for index, file in enumerate(files):
+                    multipart[f"files[{index}]"] = (
+                        file.filename,
+                        file.data,
+                        file.content_type,
+                    )
+                response = await self._http.request(
+                    method, route, params=params, files=multipart, headers=headers
+                )
+            else:
+                body_value: Any = typing.cast("object", json)
+                response = await self._http.request(
+                    method,
+                    route,
+                    json=body_value,
+                    params=params,
+                    headers=headers,
+                )
+            self._limiter.update(key, response.headers)
             if response.status_code == 429:
                 body: Json = response.json() if response.content else {}
                 retry_after = float(body.get("retry_after", 1.0))
@@ -89,7 +188,7 @@ class RESTClient:
                 if is_global:
                     self._limiter.pause_global(retry_after)
                 else:
-                    self._limiter.pause_route(route, retry_after)
+                    self._limiter.pause_route(key, retry_after)
                 attempt += 1
                 if attempt > self._max_retries:
                     raise RateLimited(retry_after, global_=is_global)
@@ -104,7 +203,9 @@ class RESTClient:
                 )
             if response.status_code == 204 or not response.content:
                 return None
-            return response.json()
+            if "application/json" in response.headers.get("content-type", ""):
+                return response.json()
+            return response.content
 
     # -- users / application -------------------------------------------------
     async def get_current_user(self) -> User:
@@ -171,6 +272,9 @@ class RESTClient:
         components: Sequence[ActionRow] | None = None,
         reply_to: Snowflake | None = None,
         suppress_notifications: bool = False,
+        files: Sequence[File] | None = None,
+        poll: Poll | None = None,
+        components_v2: Sequence[TopLevelComponent] | None = None,
     ) -> Message:
         if content is not None and len(content) > 2000:
             raise ValueError("message content exceeds 2000 characters")
@@ -184,12 +288,20 @@ class RESTClient:
         if components:
             validate_rows(components)
             body["components"] = [row.to_json() for row in components]
+        if poll is not None:
+            if components_v2:
+                raise ValueError("polls cannot combine with components v2")
+            body["poll"] = poll.to_json()
+        if components_v2:
+            validate_v2(components_v2)
+            body["components"] = [component.to_json() for component in components_v2]
+            body["flags"] = int(body.get("flags", 0)) | (1 << 15)  # pyright: ignore[reportUnknownArgumentType]
         if reply_to is not None:
             body["message_reference"] = {"message_id": str(reply_to)}
         if suppress_notifications:
-            body["flags"] = 1 << 12
+            body["flags"] = int(body.get("flags", 0)) | (1 << 12)  # pyright: ignore[reportUnknownArgumentType]
         return Message.from_json(
-            await self.request("POST", f"/channels/{channel_id}/messages", json=body)
+            await self.request("POST", f"/channels/{channel_id}/messages", json=body, files=files)
         )
 
     async def edit_message(

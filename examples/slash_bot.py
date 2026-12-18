@@ -67,9 +67,7 @@ async def on_feedback_button(interaction: Interaction) -> None:
 
 @client.modal("feedback")
 async def on_feedback_submit(interaction: Interaction) -> None:
-    await interaction.respond(
-        f"Thanks, {interaction.fields['name']}.", ephemeral=True
-    )
+    await interaction.respond(f"Thanks, {interaction.fields['name']}.", ephemeral=True)
 
 
 if __name__ == "__main__":

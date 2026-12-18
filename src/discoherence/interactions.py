@@ -15,11 +15,11 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Self
 
-from discoherence.app_commands import OptionType
+from discoherence.app_commands import Choice, CommandType, OptionType
 from discoherence.components import ActionRow, Modal, validate_rows
 from discoherence.errors import AlreadyRespondedError
 from discoherence.flags import MessageFlags
-from discoherence.models import Embed, Json, Member, Message, User
+from discoherence.models import Channel, Embed, Json, Member, Message, Role, User
 from discoherence.snowflake import Snowflake
 
 if TYPE_CHECKING:
@@ -112,6 +112,15 @@ class InteractionResponse:
         }
 
     @staticmethod
+    def autocomplete(choices: Sequence[Choice]) -> Json:
+        if len(choices) > 25:
+            raise ValueError("autocomplete returns at most 25 choices")
+        return {
+            "type": int(InteractionResponseType.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT),
+            "data": {"choices": [choice.to_json() for choice in choices]},
+        }
+
+    @staticmethod
     def modal(modal: Modal) -> Json:
         return {"type": int(InteractionResponseType.MODAL), "data": modal.to_json()}
 
@@ -158,12 +167,15 @@ def _parse_options(
     return values, group, subcommand
 
 
-def _parse_modal_fields(raw_components: list[Json]) -> dict[str, str]:
-    fields: dict[str, str] = {}
+def _parse_modal_fields(raw_components: list[Json]) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
 
     def walk(node: Json) -> None:
-        if int(node.get("type", 0)) == 4 and "custom_id" in node:
-            fields[str(node["custom_id"])] = str(node.get("value", ""))
+        if "custom_id" in node and ("value" in node or "values" in node):
+            fields[str(node["custom_id"])] = node.get("values", node.get("value"))
+        component = node.get("component")
+        if isinstance(component, dict):
+            walk(component)  # pyright: ignore[reportUnknownArgumentType]
         for child in node.get("components", []):
             if isinstance(child, dict):
                 walk(child)  # pyright: ignore[reportUnknownArgumentType]
@@ -194,7 +206,16 @@ class Interaction:
     custom_id: str | None = None
     component_type: int | None = None
     values: tuple[str, ...] = ()
-    fields: dict[str, str] = field(default_factory=dict[str, str])
+    fields: dict[str, Any] = field(default_factory=dict[str, Any])
+    command_type: CommandType = CommandType.CHAT_INPUT
+    target_id: Snowflake | None = None
+    focused_option: str | None = None
+    focused_value: Any = None
+    resolved_users: dict[Snowflake, User] = field(default_factory=dict[Snowflake, User])
+    resolved_members: dict[Snowflake, Member] = field(default_factory=dict[Snowflake, Member])
+    resolved_channels: dict[Snowflake, Channel] = field(default_factory=dict[Snowflake, Channel])
+    resolved_roles: dict[Snowflake, Role] = field(default_factory=dict[Snowflake, Role])
+    resolved_messages: dict[Snowflake, Message] = field(default_factory=dict[Snowflake, Message])
     _rest: RESTClient | None = field(default=None, repr=False, compare=False)
     _responded: bool = field(default=False, repr=False, compare=False)
 
@@ -215,13 +236,20 @@ class Interaction:
         custom_id: str | None = None
         component_type: int | None = None
         values: tuple[str, ...] = ()
-        fields: dict[str, str] = {}
+        fields: dict[str, Any] = {}
+        command_type = CommandType.CHAT_INPUT
+        target_id: Snowflake | None = None
+        focused: tuple[str, Any] | None = None
+        resolved: Json = data.get("resolved") or {}
         if interaction_type in (
             InteractionType.APPLICATION_COMMAND,
             InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE,
         ):
             command_name = str(data["name"]) if "name" in data else None
+            command_type = CommandType(int(data.get("type", 1)))
+            target_id = Snowflake.parse(data["target_id"]) if data.get("target_id") else None
             options, group, subcommand = _parse_options(list(data.get("options", [])))
+            focused = _parse_focused(list(data.get("options", [])))
         elif interaction_type is InteractionType.MESSAGE_COMPONENT:
             custom_id = str(data["custom_id"]) if "custom_id" in data else None
             component_type = int(data["component_type"]) if "component_type" in data else None
@@ -248,8 +276,44 @@ class Interaction:
             component_type=component_type,
             values=values,
             fields=fields,
+            command_type=command_type,
+            target_id=target_id,
+            focused_option=focused[0] if focused else None,
+            focused_value=focused[1] if focused else None,
+            resolved_users={
+                Snowflake.parse(key): User.from_json(value)
+                for key, value in dict(resolved.get("users") or {}).items()
+            },
+            resolved_members={
+                Snowflake.parse(key): Member.from_json(value)
+                for key, value in dict(resolved.get("members") or {}).items()
+            },
+            resolved_channels={
+                Snowflake.parse(key): Channel.from_json(value)
+                for key, value in dict(resolved.get("channels") or {}).items()
+            },
+            resolved_roles={
+                Snowflake.parse(key): Role.from_json(value)
+                for key, value in dict(resolved.get("roles") or {}).items()
+            },
+            resolved_messages={
+                Snowflake.parse(key): Message.from_json(value)
+                for key, value in dict(resolved.get("messages") or {}).items()
+            },
             _rest=rest,
         )
+
+    @property
+    def target_user(self) -> User | None:
+        return self.resolved_users.get(self.target_id) if self.target_id else None
+
+    @property
+    def target_member(self) -> Member | None:
+        return self.resolved_members.get(self.target_id) if self.target_id else None
+
+    @property
+    def target_message(self) -> Message | None:
+        return self.resolved_messages.get(self.target_id) if self.target_id else None
 
     @property
     def responded(self) -> bool:
@@ -317,6 +381,9 @@ class Interaction:
             InteractionResponse.update_message(content, embeds=embeds, components=components)
         )
 
+    async def autocomplete(self, choices: Sequence[Choice]) -> None:
+        await self._callback(InteractionResponse.autocomplete(choices))
+
     async def send_modal(self, modal: Modal) -> None:
         await self._callback(InteractionResponse.modal(modal))
 
@@ -351,6 +418,14 @@ class Interaction:
         self._require_responded("edit the original response")
         rest = self._require_rest()
         body = _message_data(content, embeds, components, ephemeral=False)
-        return await rest.edit_original_interaction_response(
-            self.application_id, self.token, body
-        )
+        return await rest.edit_original_interaction_response(self.application_id, self.token, body)
+
+
+def _parse_focused(raw_options: list[Json]) -> tuple[str, Any] | None:
+    for option in raw_options:
+        if option.get("focused"):
+            return str(option["name"]), option.get("value")
+        nested = _parse_focused(list(option.get("options", [])))
+        if nested is not None:
+            return nested
+    return None

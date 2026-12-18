@@ -34,7 +34,11 @@ client.run(os.environ["DISCORD_TOKEN"])
 | Gateway | Heartbeat with zombie detection, resume, exponential backoff with jitter, fatal close codes stop |
 | Models | Immutable; unknown fields preserved in `raw`, never fatal on deploy day |
 | Slash commands | The typed signature is the schema; no parallel decorator arguments; `sync_commands` bulk-overwrites global or guild commands |
-| Components and modals | Buttons, string selects, and text inputs validated against Discord limits at construction, not by HTTP 400 |
+| Components and modals | Buttons, entity selects, Components V2 layout, and modern modal fields validated against Discord limits at construction, not by HTTP 400 |
+| Voice | Gateway v8, UDP media, AEAD transport, and DAVE end-to-end encryption via `discoherence[voice]` |
+| Sharding | Recommended or explicit shards, max-concurrency identify buckets, guild routing |
+| Commands | Slash, context menu, autocomplete, and prefix commands, all declared from typed signatures |
+| API coverage | All 250 official v10 operations in the route registry; all 82 gateway receive events |
 | Interactions | One initial response, enforced locally; followups and original-response edits through the interaction webhook; unknown commands answer ephemerally instead of hanging |
 | Errors | Typed (`HTTPError` with Discord code, `RateLimited`, `GatewayError`); handler errors route to `on_error` |
 | Testing | Transport and clock are injectable; the full test suite runs offline |
@@ -44,13 +48,14 @@ client.run(os.environ["DISCORD_TOKEN"])
 
 ```sh
 uv add discoherence
+uv add "discoherence[voice]"  # voice and DAVE
 ```
 
 Python 3.12 or newer.
 
 ## Documentation
 
-The API reference is in [docs/api.md](docs/api.md).
+The API reference is in [docs/api/index.rst](docs/api/index.rst), one reStructuredText file per class, built with Sphinx.
 
 ## License
 

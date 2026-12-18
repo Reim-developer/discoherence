@@ -38,6 +38,8 @@ class Opcode(IntEnum):
     INVALID_SESSION = 9
     HELLO = 10
     HEARTBEAT_ACK = 11
+    REQUEST_SOUNDBOARD_SOUNDS = 31
+    REQUEST_CHANNEL_INFO = 43
 
 
 @dataclass(slots=True)
@@ -136,6 +138,8 @@ class GatewayClient:
     state: GatewayState = field(default_factory=GatewayState)
     max_reconnect_delay: float = 60.0
     connector: Connector | None = None
+    shard: tuple[int, int] | None = None
+    identify_gate: Callable[[], Awaitable[None]] | None = None
     _closed: bool = False
     _ws: Any = None
     _close_event: asyncio.Event | None = None
@@ -195,6 +199,12 @@ class GatewayClient:
 
         return websockets.connect(url)
 
+    async def send(self, opcode: Opcode, data: Json) -> None:
+        """Send one gateway payload on the live connection."""
+        if self._ws is None:
+            raise GatewayError("gateway is not connected")
+        await self._ws.send(json.dumps({"op": int(opcode), "d": data}))
+
     def close(self) -> None:
         """Request shutdown; interrupts the session if a loop is running."""
         self._closed = True
@@ -227,7 +237,11 @@ class GatewayClient:
                     if self.state.can_resume:
                         await ws.send(json.dumps(resume_payload(self.token, self.state)))
                     else:
-                        await ws.send(json.dumps(identify_payload(self.token, self.intents)))
+                        if self.identify_gate is not None:
+                            await self.identify_gate()
+                        await ws.send(
+                            json.dumps(identify_payload(self.token, self.intents, shard=self.shard))
+                        )
                 elif op is Opcode.DISPATCH:
                     assert isinstance(data, dict)
                     event = str(payload["t"])
@@ -265,3 +279,47 @@ class GatewayClient:
             except ConnectionClosed:
                 return
             await asyncio.sleep(interval)
+
+
+def shard_for_guild(guild_id: int, shard_count: int) -> int:
+    """Discord's guild-to-shard routing formula."""
+    if shard_count < 1:
+        raise ValueError("shard_count must be positive")
+    return (guild_id >> 22) % shard_count
+
+
+class IdentifyLimiter:
+    """One identify per bucket per five seconds.
+
+    Buckets are ``shard_id % max_concurrency``; shards in different
+    buckets may identify concurrently. The clock and sleeper are
+    injectable for offline tests.
+    """
+
+    def __init__(
+        self,
+        max_concurrency: int = 1,
+        *,
+        interval: float = 5.0,
+        clock: Callable[[], float] | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency must be positive")
+        self.max_concurrency = max_concurrency
+        self.interval = interval
+        self._clock = clock or __import__("time").monotonic
+        self._sleep = sleep
+        self._locks: dict[int, asyncio.Lock] = {}
+        self._next_at: dict[int, float] = {}
+
+    async def acquire(self, shard_id: int) -> None:
+        bucket = shard_id % self.max_concurrency
+        lock = self._locks.setdefault(bucket, asyncio.Lock())
+        async with lock:
+            now = self._clock()
+            wait = self._next_at.get(bucket, 0.0) - now
+            if wait > 0:
+                await self._sleep(wait)
+                now = self._clock()
+            self._next_at[bucket] = now + self.interval

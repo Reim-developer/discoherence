@@ -124,9 +124,7 @@ def test_component_and_modal_parsing() -> None:
     )
     assert modal.custom_id == "feedback"
     assert modal.fields == {"name": "Reim", "body": "hi"}
-    ping = Interaction.from_json(
-        {"id": "3", "type": 1, "token": "t", "application_id": "42"}
-    )
+    ping = Interaction.from_json({"id": "3", "type": 1, "token": "t", "application_id": "42"})
     assert ping.type is InteractionType.PING
     assert ping.data == {}
 
@@ -166,9 +164,7 @@ def recording_rest(
         if request.url.path.endswith("/commands"):
             return httpx.Response(200, json=body)
         if request.url.path == "/api/v10/applications/@me":
-            return httpx.Response(
-                200, json={"id": "42", "name": "bot", "bot_public": True}
-            )
+            return httpx.Response(200, json={"id": "42", "name": "bot", "bot_public": True})
         if "/webhooks/" in request.url.path or request.url.path.endswith("/messages"):
             return httpx.Response(200, json=MESSAGE_JSON)
         return httpx.Response(204)
@@ -220,8 +216,7 @@ async def test_rest_application_and_bulk_overwrite_routes() -> None:
     ]
     assert await rest.bulk_overwrite_global_commands(Snowflake(42), commands) == commands
     assert (
-        await rest.bulk_overwrite_guild_commands(Snowflake(42), Snowflake(7), commands)
-        == commands
+        await rest.bulk_overwrite_guild_commands(Snowflake(42), Snowflake(7), commands) == commands
     )
     assert calls[1] == ("PUT", "/api/v10/applications/42/commands", commands)
     assert calls[2] == ("PUT", "/api/v10/applications/42/guilds/7/commands", commands)

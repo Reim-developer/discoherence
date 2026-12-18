@@ -89,9 +89,7 @@ async def test_command_dispatch_typed_kwargs_and_defaults() -> None:
 async def test_unknown_command_gets_ephemeral_response() -> None:
     calls: list[tuple[str, str, Any]] = []
     client = make_client(calls)
-    await client.handle_dispatch(
-        "INTERACTION_CREATE", payload(2, {"name": "nope", "options": []})
-    )
+    await client.handle_dispatch("INTERACTION_CREATE", payload(2, {"name": "nope", "options": []}))
     assert calls[0][2] == {
         "type": 4,
         "data": {"content": "Unknown command.", "flags": 64},
@@ -164,9 +162,7 @@ async def test_handler_error_routes_to_on_error_not_fatal() -> None:
     async def on_error(event: str, exc: Exception) -> None:
         errors.append(f"{event}:{exc}")
 
-    await client.handle_dispatch(
-        "INTERACTION_CREATE", payload(2, {"name": "boom", "options": []})
-    )
+    await client.handle_dispatch("INTERACTION_CREATE", payload(2, {"name": "boom", "options": []}))
     assert errors == ["interaction:kaboom"]
 
 
@@ -177,9 +173,7 @@ async def test_handler_error_without_on_error_does_not_raise() -> None:
     async def boom(interaction: Interaction) -> None:
         raise RuntimeError("kaboom")
 
-    await client.handle_dispatch(
-        "INTERACTION_CREATE", payload(2, {"name": "boom", "options": []})
-    )
+    await client.handle_dispatch("INTERACTION_CREATE", payload(2, {"name": "boom", "options": []}))
 
 
 async def test_sync_commands_global_guild_and_unknown_application() -> None:

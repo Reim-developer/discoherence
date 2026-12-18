@@ -13,15 +13,24 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import httpx
 
-from discoherence.app_commands import SlashCommand, slash_command
+from discoherence.app_commands import (
+    Choice,
+    CommandType,
+    SlashCommand,
+    context_menu_command,
+    slash_command,
+)
 from discoherence.cache import Cache, CachePolicy
 from discoherence.components import ActionRow
+from discoherence.events import GatewayPayload
 from discoherence.flags import Intents
-from discoherence.gateway import GatewayClient
+from discoherence.gateway import GatewayClient, IdentifyLimiter, Opcode, shard_for_guild
 from discoherence.interactions import Interaction, InteractionType
 from discoherence.models import Application, Channel, Embed, Guild, Json, Message, User
+from discoherence.prefix import CommandError, PrefixCommand, prefix_command
 from discoherence.rest import RESTClient
 from discoherence.snowflake import Snowflake
+from discoherence.voice import VoiceClient, VoiceServer, VoiceState
 
 type EventHandler = Callable[..., Awaitable[None]]
 type InteractionHandler = Callable[[Interaction], Awaitable[None]]
@@ -47,6 +56,9 @@ class Client:
         proxy: str | httpx.Proxy | httpx.URL | None = None,
         trust_env: bool = False,
         verify: bool | str | ssl.SSLContext = True,
+        command_prefix: str | Sequence[str] | Callable[[Message], str | None] | None = None,
+        shard_count: int | None = None,
+        shard_ids: Sequence[int] | None = None,
     ) -> None:
         self.intents = intents if intents is not None else Intents.default()
         self.cache = Cache(cache_policy)
@@ -64,7 +76,17 @@ class Client:
         self._modal_handlers: dict[str, InteractionHandler] = {}
         self._modal_prefixes: list[tuple[str, InteractionHandler]] = []
         self._gateway: GatewayClient | None = None
+        self._gateways: dict[int, GatewayClient] = {}
         self._ready = asyncio.Event()
+        self.command_prefix = command_prefix
+        self.shard_count = shard_count
+        self.shard_ids = tuple(shard_ids) if shard_ids is not None else None
+        self._prefix_commands: dict[str, PrefixCommand] = {}
+        self._autocomplete_handlers: dict[str, Callable[..., Awaitable[Any]]] = {}
+        self._voice_states: dict[tuple[Snowflake, Snowflake], VoiceState] = {}
+        self._voice_servers: dict[Snowflake, VoiceServer] = {}
+        self._voice_waiters: dict[Snowflake, asyncio.Future[tuple[VoiceState, VoiceServer]]] = {}
+        self._voice_clients: dict[Snowflake, VoiceClient] = {}
 
     # -- registration ---------------------------------------------------------
     def event(self, fn: EventHandler) -> EventHandler:
@@ -79,7 +101,13 @@ class Client:
         self._commands[command.name] = command
 
     def command(
-        self, *, name: str | None = None, description: str = "No description."
+        self,
+        *,
+        name: str | None = None,
+        description: str = "No description.",
+        autocomplete: tuple[str, ...] = (),
+        choices: dict[str, tuple[Choice, ...]] | None = None,
+        nsfw: bool = False,
     ) -> Callable[[Callable[..., Awaitable[None]]], SlashCommand]:
         """Register a slash command from its typed signature.
 
@@ -90,7 +118,13 @@ class Client:
         """
 
         def decorator(fn: Callable[..., Awaitable[None]]) -> SlashCommand:
-            command = slash_command(name=name, description=description)(fn)
+            command = slash_command(
+                name=name,
+                description=description,
+                autocomplete=autocomplete,
+                choices=choices,
+                nsfw=nsfw,
+            )(fn)
             self.add_command(command)
             return command
 
@@ -133,6 +167,51 @@ class Client:
 
         return decorator
 
+    def context_menu(
+        self, *, name: str, kind: CommandType
+    ) -> Callable[[Callable[..., Awaitable[None]]], SlashCommand]:
+        """Register a user or message context menu command."""
+
+        def decorator(fn: Callable[..., Awaitable[None]]) -> SlashCommand:
+            command = context_menu_command(name=name, kind=kind)(fn)
+            self.add_command(command)
+            return command
+
+        return decorator
+
+    def autocomplete(
+        self, command_name: str
+    ) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
+        """Register an autocomplete handler for one command.
+
+        The handler receives the interaction and returns choices, or
+        answers directly with ``interaction.autocomplete``.
+        """
+
+        def decorator(fn: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
+            self._autocomplete_handlers[command_name] = fn
+            return fn
+
+        return decorator
+
+    def prefix_command(
+        self,
+        *,
+        name: str | None = None,
+        aliases: tuple[str, ...] = (),
+        description: str = "",
+    ) -> Callable[[Callable[..., Awaitable[None]]], PrefixCommand]:
+        """Register a prefix command; requires MESSAGE_CONTENT intent."""
+
+        def decorator(fn: Callable[..., Awaitable[None]]) -> PrefixCommand:
+            command = prefix_command(name=name, aliases=aliases, description=description)(fn)
+            self._prefix_commands[command.name] = command
+            for alias in aliases:
+                self._prefix_commands[alias] = command
+            return command
+
+        return decorator
+
     @property
     def commands(self) -> tuple[SlashCommand, ...]:
         return tuple(self._commands.values())
@@ -147,17 +226,37 @@ class Client:
                 token, proxy=self._proxy, trust_env=self._trust_env, verify=self._verify
             )
         gateway_info = await self.rest.get_gateway_bot()
-        self._gateway = GatewayClient(
-            token=token, intents=self.intents, on_dispatch=self.handle_dispatch
-        )
-        await self._gateway.run(str(gateway_info["url"]))
+        url = str(gateway_info["url"])
+        recommended = int(gateway_info.get("shards", 1))  # pyright: ignore[reportUnknownArgumentType]
+        count = self.shard_count if self.shard_count is not None else recommended
+        ids = self.shard_ids if self.shard_ids is not None else tuple(range(count))
+        if count < 1 or not ids or any(shard_id < 0 or shard_id >= count for shard_id in ids):
+            raise ValueError("invalid shard configuration")
+        session_limit: Any = gateway_info.get("session_start_limit") or {}
+        limiter = IdentifyLimiter(int(session_limit.get("max_concurrency", 1)))
+        self._gateways = {}
+        for shard_id in ids:
+            gateway = GatewayClient(
+                token=token,
+                intents=self.intents,
+                on_dispatch=self.handle_dispatch,
+                shard=(shard_id, count) if count > 1 or self.shard_ids is not None else None,
+                identify_gate=(lambda sid=shard_id: limiter.acquire(sid)) if len(ids) > 1 else None,
+            )
+            self._gateways[shard_id] = gateway
+        self._gateway = next(iter(self._gateways.values()))
+        await asyncio.gather(*(gateway.run(url) for gateway in self._gateways.values()))
 
     def run(self, token: str) -> None:
         """Blocking entry point, like ``discord.py``."""
         asyncio.run(self.start(token))
 
     async def close(self) -> None:
-        if self._gateway is not None:
+        for voice in list(self._voice_clients.values()):
+            await voice.disconnect()
+        for gateway in self._gateways.values():
+            await gateway.aclose()
+        if self._gateway is not None and not self._gateways:
             await self._gateway.aclose()
         if self.rest is not None and self._rest_override is None:
             await self.rest.close()
@@ -264,6 +363,14 @@ class Client:
                         await interaction.respond("Unknown component.", ephemeral=True)
                     else:
                         await handler(interaction)
+                case InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE:
+                    handler = self._autocomplete_handlers.get(interaction.command_name or "")
+                    if handler is None:
+                        await interaction.autocomplete([])
+                    else:
+                        result = await handler(interaction)
+                        if result is not None and not interaction.responded:
+                            await interaction.autocomplete(list(result))
                 case InteractionType.MODAL_SUBMIT:
                     handler = self._lookup_handler(
                         self._modal_handlers, self._modal_prefixes, interaction.custom_id
@@ -289,7 +396,16 @@ class Client:
         kwargs: dict[str, Any] = dict(command.defaults)
         for option in command.options:
             if option.name in interaction.options:
-                kwargs[option.name] = interaction.options[option.name]
+                value = interaction.options[option.name]
+                if isinstance(value, Snowflake):
+                    value = (
+                        interaction.resolved_members.get(value)
+                        or interaction.resolved_users.get(value)
+                        or interaction.resolved_channels.get(value)
+                        or interaction.resolved_roles.get(value)
+                        or value
+                    )
+                kwargs[option.name] = value
         await command.callback(interaction, **kwargs)
 
     async def handle_dispatch(self, event: str, data: Json) -> None:
@@ -304,7 +420,7 @@ class Client:
         except Exception as exc:
             await self._report_error(event.lower(), exc)
 
-    async def _handle_dispatch(self, event: str, data: Json) -> None:
+    async def _handle_dispatch(self, event: str, data: Json) -> None:  # noqa: PLR0915
         match event:
             case "READY":
                 self.user = User.from_json(data["user"])
@@ -321,6 +437,7 @@ class Client:
                 self.cache.messages.put(message.id, message)
                 self.cache.users.put(message.author.id, message.author)
                 await self._emit("message", message)
+                await self._dispatch_prefix(message)
             case "MESSAGE_UPDATE":
                 if "author" in data and "content" in data:
                     message = Message.from_json(data)
@@ -358,8 +475,179 @@ class Client:
                     await self._emit("guild_remove", guild_id)
             case "INTERACTION_CREATE":
                 await self._dispatch_interaction(data)
+            case "VOICE_STATE_UPDATE":
+                state = VoiceState.from_json(data)
+                if state.guild_id is not None:
+                    self._voice_states[(state.guild_id, state.user_id)] = state
+                    self._resolve_voice_waiter(state.guild_id)
+                await self._emit("voice_state_update", state)
+            case "VOICE_SERVER_UPDATE":
+                server = VoiceServer.from_json(data)
+                if server.guild_id is not None:
+                    self._voice_servers[server.guild_id] = server
+                    self._resolve_voice_waiter(server.guild_id)
+                await self._emit("voice_server_update", server)
             case _:
+                payload = GatewayPayload(event=event, data=data)
+                await self._emit(event.lower(), payload)
                 await self._emit("raw_event", event, data)
+
+    # -- prefix commands --------------------------------------------------------
+    async def _dispatch_prefix(self, message: Message) -> None:
+        if self.command_prefix is None or message.author.bot:
+            return
+        if self.user is not None and message.author.id == self.user.id:
+            return
+        prefix: str | None = None
+        if callable(self.command_prefix):
+            prefix = self.command_prefix(message)
+        elif isinstance(self.command_prefix, str):
+            prefix = (
+                self.command_prefix if message.content.startswith(self.command_prefix) else None
+            )
+        else:
+            prefix = next(
+                (item for item in self.command_prefix if message.content.startswith(item)), None
+            )
+        if not prefix:
+            return
+        rest = message.content[len(prefix) :].lstrip()
+        if not rest:
+            return
+        name, _, arguments = rest.partition(" ")
+        command = self._prefix_commands.get(name)
+        if command is None:
+            await self._emit("command_error", message, CommandError(f"unknown command: {name}"))
+            return
+        try:
+            await command.invoke(message, arguments)
+        except Exception as exc:
+            await self._emit("command_error", message, exc)
+
+    # -- gateway sends ----------------------------------------------------------
+    def gateway_for_guild(self, guild_id: Snowflake | None) -> GatewayClient:
+        if not self._gateways:
+            if self._gateway is None:
+                raise RuntimeError("client is not connected")
+            return self._gateway
+        count = self.shard_count or max(self._gateways) + 1
+        shard_id = shard_for_guild(int(guild_id), count) if guild_id is not None else 0
+        gateway = self._gateways.get(shard_id)
+        if gateway is None:
+            raise RuntimeError(f"shard {shard_id} is not running in this process")
+        return gateway
+
+    async def update_presence(
+        self, *, status: str = "online", activities: Sequence[Json] = (), afk: bool = False
+    ) -> None:
+        for gateway in self._gateways.values() or [self.gateway_for_guild(None)]:
+            await gateway.send(
+                Opcode.PRESENCE_UPDATE,
+                {"since": None, "activities": list(activities), "status": status, "afk": afk},
+            )
+
+    async def request_guild_members(
+        self,
+        guild_id: Snowflake,
+        *,
+        query: str = "",
+        limit: int = 0,
+        user_ids: Sequence[Snowflake] = (),
+        presences: bool = False,
+        nonce: str | None = None,
+    ) -> None:
+        data: Json = {
+            "guild_id": str(guild_id),
+            "query": query,
+            "limit": limit,
+            "presences": presences,
+        }
+        if user_ids:
+            data["user_ids"] = [str(user_id) for user_id in user_ids]
+        if nonce is not None:
+            data["nonce"] = nonce
+        await self.gateway_for_guild(guild_id).send(Opcode.REQUEST_GUILD_MEMBERS, data)
+
+    async def request_soundboard_sounds(self, guild_ids: Sequence[Snowflake]) -> None:
+        if not guild_ids:
+            raise ValueError("guild_ids must not be empty")
+        await self.gateway_for_guild(guild_ids[0]).send(
+            Opcode.REQUEST_SOUNDBOARD_SOUNDS,
+            {"guild_ids": [str(guild_id) for guild_id in guild_ids]},
+        )
+
+    async def request_channel_info(self, guild_id: Snowflake, fields: Sequence[str]) -> None:
+        await self.gateway_for_guild(guild_id).send(
+            Opcode.REQUEST_CHANNEL_INFO,
+            {"guild_id": str(guild_id), "fields": list(fields)},
+        )
+
+    async def update_voice_state(
+        self,
+        guild_id: Snowflake,
+        channel_id: Snowflake | None,
+        *,
+        self_mute: bool = False,
+        self_deaf: bool = False,
+    ) -> None:
+        await self.gateway_for_guild(guild_id).send(
+            Opcode.VOICE_STATE_UPDATE,
+            {
+                "guild_id": str(guild_id),
+                "channel_id": str(channel_id) if channel_id is not None else None,
+                "self_mute": self_mute,
+                "self_deaf": self_deaf,
+            },
+        )
+
+    # -- voice ------------------------------------------------------------------
+    def _resolve_voice_waiter(self, guild_id: Snowflake) -> None:
+        waiter = self._voice_waiters.get(guild_id)
+        if waiter is None or waiter.done() or self.user is None:
+            return
+        state = self._voice_states.get((guild_id, self.user.id))
+        server = self._voice_servers.get(guild_id)
+        if state is not None and server is not None and server.endpoint:
+            waiter.set_result((state, server))
+
+    async def connect_voice(
+        self,
+        guild_id: Snowflake,
+        channel_id: Snowflake,
+        *,
+        self_mute: bool = False,
+        self_deaf: bool = False,
+        timeout: float = 15.0,  # noqa: ASYNC109
+    ) -> VoiceClient:
+        """Join a voice channel and return the connected voice client."""
+        if self.user is None:
+            raise RuntimeError("client user is unknown; wait for READY")
+        loop = asyncio.get_running_loop()
+        waiter: asyncio.Future[tuple[VoiceState, VoiceServer]] = loop.create_future()
+        self._voice_waiters[guild_id] = waiter
+        try:
+            await self.update_voice_state(
+                guild_id, channel_id, self_mute=self_mute, self_deaf=self_deaf
+            )
+            state, server = await asyncio.wait_for(waiter, timeout=timeout)
+        finally:
+            self._voice_waiters.pop(guild_id, None)
+        voice = VoiceClient(
+            guild_id=guild_id,
+            channel_id=channel_id,
+            user_id=self.user.id,
+            session_id=state.session_id,
+            server=server,
+        )
+        await voice.connect()
+        self._voice_clients[guild_id] = voice
+        return voice
+
+    async def disconnect_voice(self, guild_id: Snowflake) -> None:
+        voice = self._voice_clients.pop(guild_id, None)
+        if voice is not None:
+            await voice.disconnect()
+        await self.update_voice_state(guild_id, None)
 
     # -- convenience ----------------------------------------------------------
     def get_channel(self, channel_id: Snowflake) -> Channel | None:

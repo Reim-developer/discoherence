@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+- Full Discord API v10 route registry: all 250 official operations
+  callable through `RESTClient.call` with path-parameter, query, and
+  body validation, multipart file uploads, and audit-log reasons.
+- Gateway event registry for all 82 documented receive events;
+  unmodeled dispatches arrive as `GatewayPayload` on their exact
+  handler name and on `on_raw_event`.
+- Voice: gateway v8, UDP IP discovery, RTP with AEAD transport
+  encryption, speaking state, Opus frame playback, and DAVE
+  end-to-end encryption through the optional `davey` dependency
+  (`discoherence[voice]`).
+- Sharding: recommended or explicit shard count and ids,
+  max-concurrency identify buckets, guild-to-shard routing.
+- Prefix commands from typed signatures with aliases, quoted
+  arguments, mention conversion, and a rest argument.
+- Autocomplete handlers, fixed choices, option constraints, entity
+  option types, and user/message context menu commands with resolved
+  targets.
+- Entity select menus with default values; Components V2 layout
+  (section, text display, thumbnail, media gallery, file, separator,
+  container, collapsible, overflow menu); modern modal components
+  (label, file upload, radio group, checkbox group, checkbox, color
+  picker); polls.
+- Gateway send operations: presence, guild member request,
+  soundboard sound request, channel info request, voice state.
+
 
 - Client: a malformed gateway payload routes to `on_error`
   under the lowercased event name instead of killing the
