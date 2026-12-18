@@ -21,6 +21,10 @@ trust_env=False, verify=True)`
   cache and return `None` on a miss.
 - `send_message(channel_id, content, *, embeds=None, components=None)`
   sends through REST.
+- `await close()` stops the gateway session, including a pending
+  reconnect, and closes REST. A fatal gateway close code
+  (authentication, intents, sharding) raises `GatewayError` from
+  `start` instead of reconnecting.
 
 ## Intents and permissions
 

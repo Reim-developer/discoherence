@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Gateway: fatal close codes raise `GatewayError` instead of
+  reconnecting forever; invalid-sequence and session-timeout
+  closes drop the session before reconnecting; `aclose`
+  interrupts a live session and a pending reconnect sleep.
+
 - Bot tokens are accepted with or without the "Bot " prefix at
   every entry point; REST sends the header form exactly once and
   gateway identify/resume send the raw token.

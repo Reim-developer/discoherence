@@ -158,7 +158,7 @@ class Client:
 
     async def close(self) -> None:
         if self._gateway is not None:
-            self._gateway.close()
+            await self._gateway.aclose()
         if self.rest is not None and self._rest_override is None:
             await self.rest.close()
 
