@@ -1,0 +1,179 @@
+# Copyright 2026 Scheherazade
+# SPDX-License-Identifier: Apache-2.0
+"""REST client for Discord API v10."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import httpx
+
+from discoherence._version import __version__
+from discoherence.errors import HTTPError, RateLimited
+from discoherence.models import Channel, Embed, Guild, Json, Message, User
+from discoherence.ratelimit import RateLimiter
+from discoherence.snowflake import Snowflake
+
+API_BASE = "https://discord.com/api/v10"
+
+
+class RESTClient:
+    """Typed REST surface. Transport is injectable for offline tests."""
+
+    def __init__(
+        self,
+        token: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        limiter: RateLimiter | None = None,
+        max_rate_limit_retries: int = 3,
+    ) -> None:
+        self._limiter = limiter or RateLimiter()
+        self._max_retries = max_rate_limit_retries
+        self._http = httpx.AsyncClient(
+            base_url=API_BASE,
+            transport=transport,
+            headers={
+                "Authorization": f"Bot {token}",
+                "User-Agent": (
+                    f"DiscordBot (https://github.com/Reim-developer/discoherence, {__version__})"
+                ),
+                "Content-Type": "application/json",
+            },
+            timeout=httpx.Timeout(30.0),
+        )
+
+    async def close(self) -> None:
+        await self._http.aclose()
+
+    async def __aenter__(self) -> RESTClient:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.close()
+
+    async def request(
+        self,
+        method: str,
+        route: str,
+        *,
+        json: Json | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
+        """One API call with bucket limiting and bounded 429 retries."""
+        attempt = 0
+        while True:
+            await self._limiter.acquire(route)
+            response = await self._http.request(method, route, json=json, params=params)
+            self._limiter.update(route, response.headers)
+            if response.status_code == 429:
+                body: Json = response.json() if response.content else {}
+                retry_after = float(body.get("retry_after", 1.0))
+                is_global = bool(body.get("global", False))
+                if is_global:
+                    self._limiter.pause_global(retry_after)
+                else:
+                    self._limiter.pause_route(route, retry_after)
+                attempt += 1
+                if attempt > self._max_retries:
+                    raise RateLimited(retry_after, global_=is_global)
+                await asyncio.sleep(retry_after)
+                continue
+            if response.status_code >= 400:
+                body = response.json() if response.content else {}
+                raise HTTPError(
+                    response.status_code,
+                    body.get("code"),
+                    str(body.get("message", response.reason_phrase)),
+                )
+            if response.status_code == 204 or not response.content:
+                return None
+            return response.json()
+
+    # -- users / application -------------------------------------------------
+    async def get_current_user(self) -> User:
+        return User.from_json(await self.request("GET", "/users/@me"))
+
+    async def get_user(self, user_id: Snowflake) -> User:
+        return User.from_json(await self.request("GET", f"/users/{user_id}"))
+
+    async def get_gateway_bot(self) -> Json:
+        result: Json = await self.request("GET", "/gateway/bot")
+        return result
+
+    # -- guilds / channels ---------------------------------------------------
+    async def get_guild(self, guild_id: Snowflake) -> Guild:
+        return Guild.from_json(await self.request("GET", f"/guilds/{guild_id}"))
+
+    async def get_channel(self, channel_id: Snowflake) -> Channel:
+        return Channel.from_json(await self.request("GET", f"/channels/{channel_id}"))
+
+    async def list_guild_channels(self, guild_id: Snowflake) -> list[Channel]:
+        """Channels visible to the bot.
+
+        Since 2026-11-16 Discord omits channels without VIEW_CHANNEL
+        from this response; absence does not mean deletion.
+        """
+        rows: list[Json] = await self.request("GET", f"/guilds/{guild_id}/channels")
+        return [Channel.from_json(r) for r in rows]
+
+    # -- messages ------------------------------------------------------------
+    async def send_message(
+        self,
+        channel_id: Snowflake,
+        content: str | None = None,
+        *,
+        embeds: list[Embed] | None = None,
+        reply_to: Snowflake | None = None,
+        suppress_notifications: bool = False,
+    ) -> Message:
+        if content is not None and len(content) > 2000:
+            raise ValueError("message content exceeds 2000 characters")
+        body: Json = {}
+        if content is not None:
+            body["content"] = content
+        if embeds:
+            if len(embeds) > 10:
+                raise ValueError("at most 10 embeds per message")
+            body["embeds"] = [e.to_json() for e in embeds]
+        if reply_to is not None:
+            body["message_reference"] = {"message_id": str(reply_to)}
+        if suppress_notifications:
+            body["flags"] = 1 << 12
+        return Message.from_json(
+            await self.request("POST", f"/channels/{channel_id}/messages", json=body)
+        )
+
+    async def edit_message(
+        self, channel_id: Snowflake, message_id: Snowflake, content: str
+    ) -> Message:
+        return Message.from_json(
+            await self.request(
+                "PATCH",
+                f"/channels/{channel_id}/messages/{message_id}",
+                json={"content": content},
+            )
+        )
+
+    async def delete_message(self, channel_id: Snowflake, message_id: Snowflake) -> None:
+        await self.request("DELETE", f"/channels/{channel_id}/messages/{message_id}")
+
+    async def get_message(self, channel_id: Snowflake, message_id: Snowflake) -> Message:
+        return Message.from_json(
+            await self.request("GET", f"/channels/{channel_id}/messages/{message_id}")
+        )
+
+    async def add_reaction(self, channel_id: Snowflake, message_id: Snowflake, emoji: str) -> None:
+        from urllib.parse import quote
+
+        await self.request(
+            "PUT",
+            f"/channels/{channel_id}/messages/{message_id}/reactions/{quote(emoji, safe='')}/@me",
+        )
+
+    # -- interactions --------------------------------------------------------
+    async def create_interaction_response(
+        self, interaction_id: Snowflake, token: str, body: Json
+    ) -> None:
+        await self.request("POST", f"/interactions/{interaction_id}/{token}/callback", json=body)

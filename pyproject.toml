@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "discoherence"
+version = "0.1.0"
+description = "A typed-first Python library for the Discord API"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Scheherazade", email = "contact.kaxtr@gmail.com" }]
+dependencies = ["httpx>=0.28", "websockets>=14"]
+
+[project.optional-dependencies]
+voice = []
+
+[dependency-groups]
+dev = ["pyright>=1.1", "pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.9"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/discoherence"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+include = ["src", "tests", "examples"]
+reportMissingTypeStubs = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["D", "COM812", "ISC001", "TRY003", "EM101", "EM102", "PLR0913", "PLR2004", "S101", "ANN401", "TC001", "TC003", "INP001", "N818", "C901", "PLR0912", "FBT001", "PYI034", "BLE001", "PLC0415", "ARG001"]
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PLR2004"]
+"examples/**" = ["T201"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
